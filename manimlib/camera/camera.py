@@ -26,6 +26,7 @@ class Camera(object):
     def __init__(
         self,
         window: Optional[Window] = None,
+        ctx: moderngl.Context | None = None,
         background_image: Optional[str] = None,
         frame_config: dict = dict(),
         # Note: frame height and width will be resized to match this resolution aspect ratio
@@ -46,6 +47,7 @@ class Camera(object):
         samples: int = 0,
     ):
         self.window = window
+        self._provided_ctx = ctx
         self.background_image = background_image
         self.default_pixel_shape = resolution  # Rename?
         self.fps = fps
@@ -70,7 +72,9 @@ class Camera(object):
         self.frame = CameraFrame(**config)
 
     def init_context(self) -> None:
-        if self.window is None:
+        if self._provided_ctx is not None:
+            self.ctx = self._provided_ctx
+        elif self.window is None:
             self.ctx: moderngl.Context = moderngl.create_standalone_context()
         else:
             self.ctx: moderngl.Context = self.window.ctx

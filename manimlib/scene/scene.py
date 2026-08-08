@@ -115,6 +115,7 @@ class Scene(object):
 
         self.file_writer = SceneFileWriter(self, **self.file_writer_config)
         self.mobjects: list[Mobject] = [self.camera.frame]
+        self.viewports: list[Mobject] = []
         self.render_groups: list[Mobject] = []
         self.id_to_mobject_map: dict[int, Mobject] = dict()
         self.num_plays: int = 0
@@ -221,6 +222,7 @@ class Scene(object):
     # Only these methods should touch the camera
 
     def get_image(self) -> Image:
+        self.render_viewports()
         if self.window is not None:
             self.camera.use_window_fbo(False)
             self.camera.capture(*self.render_groups)
@@ -248,6 +250,7 @@ class Scene(object):
             self.window._window.dispatch_events()
             return
 
+        self.render_viewports()
         self.camera.capture(*self.render_groups)
 
         if self.window and not self.skip_animations:
@@ -343,6 +346,27 @@ class Scene(object):
             for sm in m.get_family()
         })
         return self
+
+    def add_viewport(self, *viewports: Mobject):
+        for viewport in viewports:
+            viewport.attach_to_camera(self.camera)
+            if viewport not in self.viewports:
+                self.viewports.append(viewport)
+        self.add(*viewports)
+        return self
+
+    def remove_viewport(self, *viewports: Mobject):
+        self.viewports = [
+            viewport
+            for viewport in self.viewports
+            if viewport not in viewports
+        ]
+        self.remove(*viewports)
+        return self
+
+    def render_viewports(self) -> None:
+        for viewport in self.viewports:
+            viewport.render_world()
 
     def add_mobjects_among(self, values: Iterable):
         """
