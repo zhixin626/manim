@@ -137,6 +137,7 @@ class TransformFromCopy(Transform):
     replace_mobject_with_target_in_scene: bool = True
 
     def __init__(self, mobject: Mobject, target_mobject: Mobject, **kwargs):
+        self.source_mobject = mobject
         super().__init__(mobject.copy(), target_mobject, **kwargs)
 
 

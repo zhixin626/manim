@@ -98,6 +98,10 @@ class Mobject(object):
         # Internal state
         self.submobjects: list[Mobject] = []
         self.parents: list[Mobject] = []
+        # The Scene or Viewport which renders this mobject directly.
+        # Only render roots carry an owner; submobjects inherit it through
+        # their parents.
+        self._render_owner = None
         self.family: list[Mobject] | None = [self]
         self.locked_data_keys: set[str] = set()
         self.const_data_keys: set[str] = set()
@@ -456,6 +460,38 @@ class Mobject(object):
         # Remove list redundancies while preserving order
         return list(dict.fromkeys(ancestors))
 
+    def get_render_owner(self):
+        """Return the Scene or Viewport responsible for rendering this mobject."""
+        owners = {
+            mobject._render_owner
+            for mobject in (self, *self.get_ancestors())
+            if mobject._render_owner is not None
+        }
+        if len(owners) > 1:
+            raise ValueError("A mobject cannot have multiple render owners")
+        return next(iter(owners), None)
+
+    def get_family_render_owners(self) -> set:
+        """Return all direct owners touching this mobject's family."""
+        related_mobjects = [
+            *self.get_family(),
+            *self.get_ancestors(extended=True),
+        ]
+        return {
+            mobject._render_owner
+            for mobject in related_mobjects
+            if mobject._render_owner is not None
+        }
+
+    def _claim_render_owner(self, owner) -> Self:
+        """Transfer this family to ``owner`` and make self its render root."""
+        for old_owner in self.get_family_render_owners():
+            old_owner._remove_owned_mobjects(self)
+        for mobject in self.get_family():
+            mobject._render_owner = None
+        self._render_owner = owner
+        return self
+
     def add(self, *mobjects: Mobject) -> Self:
         if self in mobjects:
             raise Exception("Mobject cannot contain self")
@@ -644,9 +680,19 @@ class Mobject(object):
                     stash[attr] = value
                     null_value = [] if isinstance(value, list) else None
                     setattr(self, attr, null_value)
-            result = func(self, *args, **kwargs)
-            self.__dict__.update(stash)
-            return result
+
+            family_render_owners = {
+                mobject: mobject._render_owner
+                for mobject in self.get_family()
+            }
+            for mobject in family_render_owners:
+                mobject._render_owner = None
+            try:
+                return func(self, *args, **kwargs)
+            finally:
+                self.__dict__.update(stash)
+                for mobject, owner in family_render_owners.items():
+                    mobject._render_owner = owner
         return wrapper
 
     @stash_mobject_pointers
@@ -670,6 +716,7 @@ class Mobject(object):
         result.parents = []
         result.target = None
         result.saved_state = None
+        result._render_owner = None
 
         # copy.copy is only a shallow copy, so the internal
         # data which are numpy arrays or other mobjects still
