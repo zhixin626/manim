@@ -8,7 +8,6 @@ from PIL import Image
 from manimlib.camera.camera_frame import CameraFrame
 from manimlib.constants import BLACK
 from manimlib.constants import DEFAULT_RESOLUTION
-from manimlib.constants import FRAME_HEIGHT
 from manimlib.constants import FRAME_WIDTH
 from manimlib.mobject.mobject import Mobject
 from manimlib.mobject.mobject import Point
@@ -245,14 +244,15 @@ class Camera(object):
         view_matrix = frame.get_view_matrix()
         light_pos = self.light_source.get_location()
         cam_pos = self.frame.get_implied_camera_location()
+        frame_scale = frame.get_scale()
 
         self.uniforms.update(
             view=tuple(view_matrix.T.flatten()),
-            frame_scale=frame.get_scale(),
+            frame_scale=frame_scale,
             frame_rescale_factors=(
-                2.0 / FRAME_WIDTH,
-                2.0 / FRAME_HEIGHT,
-                frame.get_scale() / frame.get_focal_distance(),
+                2.0 * frame_scale / frame.get_width(),
+                2.0 * frame_scale / frame.get_height(),
+                frame_scale / frame.get_focal_distance(),
             ),
             pixel_size=self.get_pixel_size(),
             camera_position=tuple(cam_pos),

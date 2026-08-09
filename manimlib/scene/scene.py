@@ -14,6 +14,7 @@ from pyglet.window import key as PygletWindowKeys
 
 from manimlib.animation.animation import prepare_animation
 from manimlib.animation.composition import AnimationGroup
+from manimlib.animation.composition import Succession
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
 from manimlib.config import manim_config
@@ -634,24 +635,52 @@ class Scene(object):
         self.num_plays += 1
 
     def begin_animations(self, animations: Iterable[Animation]) -> None:
-        leaf_animations = [
-            leaf
-            for animation in animations
-            for leaf in self._get_leaf_animations(animation)
-        ]
-        for animation in leaf_animations:
-            animation._viewport_owner = self._get_animation_viewport(animation)
+        for animation in animations:
+            for leaf in self._get_leaf_animations(animation):
+                leaf._viewport_owner = self._get_animation_viewport(leaf)
 
         for animation in animations:
             animation.begin()
 
-        for animation in leaf_animations:
-            viewport = animation._viewport_owner
-            if viewport is not None:
-                if viewport not in animation.mobject.get_family_render_owners():
-                    viewport.add(animation.mobject)
-            elif not self._mobject_intersects_main_scene(animation.mobject):
-                self.add(animation.mobject)
+        for animation in animations:
+            self._add_animation_mobjects(animation)
+
+    def _add_animation_mobjects(self, animation: Animation) -> None:
+        leaves = self._get_leaf_animations(animation)
+        owners = {
+            self if leaf._viewport_owner is None else leaf._viewport_owner
+            for leaf in leaves
+        }
+
+        if len(owners) == 1:
+            self._add_animation_mobject_to_owner(
+                animation.mobject,
+                next(iter(owners)),
+            )
+            return
+
+        if isinstance(animation, Succession):
+            raise ValueError(
+                "A Succession cannot animate multiple render owners"
+            )
+        if isinstance(animation, AnimationGroup):
+            for subanimation in animation.animations:
+                self._add_animation_mobjects(subanimation)
+            return
+
+        raise ValueError("An animation cannot have multiple render owners")
+
+    def _add_animation_mobject_to_owner(
+        self,
+        mobject: Mobject,
+        owner,
+    ) -> None:
+        if mobject.get_render_owner() is owner:
+            return
+        if owner is self:
+            self.add(mobject)
+        else:
+            owner.add(mobject)
 
     def _get_leaf_animations(self, animation: Animation) -> list[Animation]:
         if isinstance(animation, AnimationGroup):

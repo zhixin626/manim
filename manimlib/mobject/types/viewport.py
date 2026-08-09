@@ -124,7 +124,9 @@ class Viewport(Mobject):
         )
         self.camera.frame = self.frame
         self.camera.light_source = self.light_source
-        self.camera.resize_frame_shape()
+        # Preserve the vertical field of view and crop or extend horizontally
+        # to match the render texture's aspect ratio.
+        self.camera.resize_frame_shape(fixed_dimension=True)
         self.texture = self.camera.fbo.color_attachments[0]
         self.shader_wrapper = None
         self._data_has_changed = True
@@ -187,7 +189,7 @@ class Viewport(Mobject):
             )
         )
 
-    def add_border(self, buff: float = 0.03, **style) -> Viewport:
+    def add_border(self, buff: float = 0, **style) -> Viewport:
         self.remove_border()
         self.border = SurroundingRectangle(self, buff=buff, **style)
         Mobject.add(self, self.border)
