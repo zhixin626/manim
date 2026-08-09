@@ -39,6 +39,7 @@ class CameraFrame(Mobject):
         self.uniforms["fovy"] = fovy
 
         self.default_orientation = Rotation.identity()
+        self.default_shape = tuple(frame_shape)
         self.view_matrix = np.identity(4)
         self.id4x4 = np.identity(4)
         self.camera_location = OUT  # This will be updated by set_points
@@ -60,8 +61,12 @@ class CameraFrame(Mobject):
         self.default_orientation = self.get_orientation()
         return self
 
+    def make_shape_default(self):
+        self.default_shape = self.get_shape()
+        return self
+
     def to_default_state(self):
-        self.set_shape(*FRAME_SHAPE)
+        self.set_shape(*self.default_shape)
         self.center()
         self.set_orientation(self.default_orientation)
         return self

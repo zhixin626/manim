@@ -639,7 +639,7 @@ class InteractiveScene(Scene):
 
     # Copying code to recreate state
     def copy_frame_positioning(self):
-        frame = self.frame
+        frame, _ = self.get_frame_at_point(self.mouse_point.get_center())
         center = frame.get_center()
         height = frame.get_height()
         angles = frame.get_euler_angles()

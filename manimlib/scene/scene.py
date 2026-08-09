@@ -18,6 +18,7 @@ from manimlib.animation.composition import Succession
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
 from manimlib.config import manim_config
+from manimlib.constants import FRAME_HEIGHT, FRAME_WIDTH
 from manimlib.event_handler import EVENT_DISPATCHER
 from manimlib.event_handler.event_type import EventType
 from manimlib.logger import log
@@ -918,6 +919,136 @@ class Scene(object):
         return self.window and (self.window.is_closing or self.quit_interaction)
 
     # Event handling
+    def _project_point_to_screen(self, point: Vect3) -> np.ndarray:
+        frame_point = self.frame.to_fixed_frame_point(point)
+        z_factor = self.frame.get_scale() / self.frame.get_focal_distance()
+        perspective = 1 - z_factor * frame_point[2]
+        if np.isclose(perspective, 0):
+            return frame_point
+        return frame_point / perspective
+
+    def _get_viewport_screen_points(self, viewport: Viewport) -> np.ndarray:
+        points = viewport.get_points()
+        if viewport.is_fixed_in_frame():
+            return points
+        return np.array([
+            self._project_point_to_screen(point)
+            for point in points
+        ])
+
+    @staticmethod
+    def _point_in_screen_triangle(
+        point: np.ndarray,
+        triangle: np.ndarray,
+    ) -> bool:
+        p = point[:2]
+        a, b, c = triangle[:, :2]
+
+        def cross(v1, v2):
+            return v1[0] * v2[1] - v1[1] * v2[0]
+
+        signs = np.array([
+            cross(b - a, p - a),
+            cross(c - b, p - b),
+            cross(a - c, p - c),
+        ])
+        return bool(np.all(signs >= -1e-8) or np.all(signs <= 1e-8))
+
+    def get_viewport_at_point(self, point: Vect3) -> Viewport | None:
+        screen_point = self._project_point_to_screen(point)
+        displayed_viewports = list(dict.fromkeys(
+            member
+            for mobject in self.mobjects
+            for member in mobject.get_family()
+            if isinstance(member, Viewport)
+        ))
+        for viewport in reversed(displayed_viewports):
+            points = self._get_viewport_screen_points(viewport)
+            if any(
+                self._point_in_screen_triangle(screen_point, triangle)
+                for triangle in (points[:3], points[3:6])
+            ):
+                return viewport
+        return None
+
+    def _point_to_viewport_coordinates(
+        self,
+        point: Vect3,
+        viewport: Viewport,
+    ) -> np.ndarray:
+        screen_point = self._project_point_to_screen(point)
+        upper_left, lower_left, upper_right = (
+            self._get_viewport_screen_points(viewport)[:3]
+        )
+        basis = np.column_stack([
+            (upper_right - upper_left)[:2],
+            (lower_left - upper_left)[:2],
+        ])
+        horizontal, vertical = np.linalg.solve(
+            basis,
+            (screen_point - upper_left)[:2],
+        )
+        return np.array([
+            2 * horizontal - 1,
+            1 - 2 * vertical,
+            0,
+        ])
+
+    def _point_to_viewport_frame(
+        self,
+        point: Vect3,
+        viewport: Viewport,
+    ) -> np.ndarray:
+        frame = viewport.get_source_viewport().frame
+        coordinates = self._point_to_viewport_coordinates(point, viewport)
+        frame_scale = frame.get_scale()
+        fixed_point = coordinates * np.array([
+            0.5 * frame.get_width() / frame_scale,
+            0.5 * frame.get_height() / frame_scale,
+            0,
+        ])
+        return frame.from_fixed_frame_point(fixed_point)
+
+    def get_frame_at_point(
+        self,
+        point: Vect3,
+    ) -> tuple[CameraFrame, Viewport | None]:
+        viewport = self.get_viewport_at_point(point)
+        if viewport is None:
+            return self.frame, None
+        return viewport.get_source_viewport().frame, viewport
+
+    def _get_frame_pan_delta(
+        self,
+        point: Vect3,
+        d_point: Vect3,
+        viewport: Viewport | None,
+    ) -> np.ndarray:
+        if viewport is None:
+            return d_point
+        return (
+            self._point_to_viewport_frame(point, viewport)
+            - self._point_to_viewport_frame(point - d_point, viewport)
+        )
+
+    def _get_frame_rotation_delta(
+        self,
+        point: Vect3,
+        d_point: Vect3,
+        viewport: Viewport | None,
+    ) -> np.ndarray:
+        if viewport is None:
+            return self.frame.to_fixed_frame_point(d_point, relative=True)
+        coordinate_delta = (
+            self._point_to_viewport_coordinates(point, viewport)
+            - self._point_to_viewport_coordinates(point - d_point, viewport)
+        )
+        return 0.5 * coordinate_delta * np.array([
+            FRAME_WIDTH,
+            FRAME_HEIGHT,
+            0,
+        ])
+
     def set_floor_plane(self, plane: str = "xy"):
         if plane == "xy":
             self.frame.set_euler_axes("zxz")
@@ -939,16 +1070,20 @@ class Scene(object):
         if propagate_event is not None and propagate_event is False:
             return
 
-        frame = self.camera.frame
+        frame, viewport = self.get_frame_at_point(point)
         # Handle perspective changes
         if self.window.is_key_pressed(ord(manim_config.key_bindings.pan_3d)):
-            ff_d_point = frame.to_fixed_frame_point(d_point, relative=True)
+            ff_d_point = self._get_frame_rotation_delta(
+                point,
+                d_point,
+                viewport,
+            )
             ff_d_point *= self.pan_sensitivity
             frame.increment_theta(-ff_d_point[0])
             frame.increment_phi(ff_d_point[1])
         # Handle frame movements
         elif self.window.is_key_pressed(ord(manim_config.key_bindings.pan)):
-            frame.shift(-d_point)
+            frame.shift(-self._get_frame_pan_delta(point, d_point, viewport))
 
     def on_mouse_drag(
         self,
@@ -959,7 +1094,8 @@ class Scene(object):
     ) -> None:
         self.mouse_drag_point.move_to(point)
         if self.drag_to_pan:
-            self.frame.shift(-d_point)
+            frame, viewport = self.get_frame_at_point(point)
+            frame.shift(-self._get_frame_pan_delta(point, d_point, viewport))
 
         event_data = {"point": point, "d_point": d_point, "buttons": buttons, "modifiers": modifiers}
         propagate_event = EVENT_DISPATCHER.dispatch(EventType.MouseDragEvent, **event_data)
@@ -1001,10 +1137,16 @@ class Scene(object):
         if propagate_event is not None and propagate_event is False:
             return
 
+        frame, viewport = self.get_frame_at_point(point)
+        about_point = (
+            point
+            if viewport is None
+            else self._point_to_viewport_frame(point, viewport)
+        )
         rel_offset = y_pixel_offset / self.camera.get_pixel_height()
-        self.frame.scale(
+        frame.scale(
             1 - self.scroll_sensitivity * rel_offset,
-            about_point=point
+            about_point=about_point,
         )
 
     def on_key_release(
@@ -1034,7 +1176,10 @@ class Scene(object):
             return
 
         if char == manim_config.key_bindings.reset:
-            self.play(self.camera.frame.animate.to_default_state())
+            frame, _ = self.get_frame_at_point(
+                self.mouse_point.get_center()
+            )
+            self.play(frame.animate.to_default_state())
         elif char == "z" and (modifiers & (PygletWindowKeys.MOD_COMMAND | PygletWindowKeys.MOD_CTRL)):
             self.undo()
         elif char == "z" and (modifiers & (PygletWindowKeys.MOD_COMMAND | PygletWindowKeys.MOD_CTRL | PygletWindowKeys.MOD_SHIFT)):

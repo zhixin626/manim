@@ -127,6 +127,7 @@ class Viewport(Mobject):
         # Preserve the vertical field of view and crop or extend horizontally
         # to match the render texture's aspect ratio.
         self.camera.resize_frame_shape(fixed_dimension=True)
+        self.frame.make_shape_default()
         self.texture = self.camera.fbo.color_attachments[0]
         self.shader_wrapper = None
         self._data_has_changed = True
