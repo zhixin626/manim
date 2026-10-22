@@ -419,6 +419,13 @@ class Circle(Arc):
     def get_radius(self) -> float:
         return get_norm(self.get_start() - self.get_center())
 
+    def set_radius(self, radius):
+        # 新增
+        self.scale(
+            radius / self.get_radius()
+        )
+        return self
+
 
 class Dot(Circle):
     '''

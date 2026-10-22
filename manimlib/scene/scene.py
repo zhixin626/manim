@@ -14,7 +14,6 @@ from pyglet.window import key as PygletWindowKeys
 
 from manimlib.animation.animation import prepare_animation
 from manimlib.animation.composition import AnimationGroup
-from manimlib.animation.composition import Succession
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
 from manimlib.config import manim_config
@@ -118,10 +117,9 @@ class Scene(object):
         self.frame.make_orientation_default()
 
         self.file_writer = SceneFileWriter(self, **self.file_writer_config)
-        self.mobjects: list[Mobject] = [self.camera.frame]
-        self.camera.frame._render_owner = self
+        self.mobjects: list[Mobject] = []
+        self.camera.frame.render_owner = self
         self.viewports: list[Mobject] = []
-        self._animation_cleanup_viewport: Mobject | None = None
         self.render_groups: list[Mobject] = []
         self.id_to_mobject_map: dict[int, Mobject] = dict()
         self.num_plays: int = 0
@@ -271,6 +269,7 @@ class Scene(object):
     # Related to updating
 
     def update_mobjects(self, dt: float) -> None:
+        self.frame.update(dt)
         for mobject in self.mobjects:
             mobject.update(dt)
         for viewport in self.viewports:
@@ -278,7 +277,11 @@ class Scene(object):
 
     def should_update_mobjects(self) -> bool:
         return self.always_update_mobjects or any(
-            mob.has_updaters() for mob in self.mobjects
+            mobject.has_updaters()
+            for mobject in (
+                self.frame,
+                *self.mobjects,
+            )
         ) or any(
             viewport.has_world_updaters()
             for viewport in self.viewports
@@ -334,9 +337,20 @@ class Scene(object):
         @wraps(func)
         def wrapper(self, *args, **kwargs):
             func(self, *args, **kwargs)
+            self._refresh_viewports()
             self.assemble_render_groups()
             return self
         return wrapper
+
+    def own(self, *mobjects: Mobject) -> Self:
+        for mobject in mobjects:
+            current_owner = mobject.get_render_owner()
+            if current_owner is self:
+                continue
+            if current_owner is not None:
+                current_owner.remove(mobject)
+            mobject.set_render_owner(self)
+        return self
 
     @affects_mobject_list
     def add(self, *new_mobjects: Mobject):
@@ -344,14 +358,15 @@ class Scene(object):
         Mobjects will be displayed, from background to
         foreground in the order with which they are added.
         """
-        if self._animation_cleanup_viewport is not None:
-            self._animation_cleanup_viewport.add(*new_mobjects)
-            return self
-
+        self.remove(*new_mobjects)
         for mobject in new_mobjects:
-            mobject._claim_render_owner(self)
-            self.mobjects.append(mobject)
-        self._refresh_viewports()
+            owner = mobject.get_render_owner()
+
+            if owner is None or owner is self:
+                mobject.set_render_owner(self)
+                self.mobjects.append(mobject)
+            else:
+                owner.add(mobject)
 
         # Reorder based on z_index
         id_to_scene_order = {id(m): idx for idx, m in enumerate(self.mobjects)}
@@ -371,6 +386,7 @@ class Scene(object):
         viewport.sync_with_source()
 
     def _refresh_viewports(self) -> None:
+        # 维护当前有哪些 Viewport 内部世界需要参与每一帧
         displayed_viewports = list(dict.fromkeys(
             member
             for mobject in self.mobjects
@@ -388,42 +404,9 @@ class Scene(object):
             self._activate_viewport(viewport)
         self.viewports = sources
 
-    def _remove_owned_mobjects(self, *mobjects: Mobject) -> None:
-        to_remove = set(extract_mobject_family_members(mobjects))
-        old_mobjects = self.mobjects
-        self.mobjects, changed = recursive_mobject_remove(
-            self.mobjects,
-            to_remove,
-        )
-        if not changed:
-            return
-        for mobject in old_mobjects:
-            if mobject._render_owner is self:
-                mobject._render_owner = None
-        for mobject in self.mobjects:
-            mobject._render_owner = self
-        self.assemble_render_groups()
-        self._refresh_viewports()
-
-    def get_viewport_for_mobject(self, mobject: Mobject):
-        owners = [
-            owner
-            for owner in mobject.get_family_render_owners()
-            if isinstance(owner, Viewport)
-        ]
-        if len(owners) > 1:
-            raise ValueError("A mobject cannot belong to multiple viewports")
-        return owners[0] if owners else None
-
-    def _mobject_intersects_main_scene(self, mobject: Mobject) -> bool:
-        return self in mobject.get_family_render_owners()
-
     def render_viewports(self) -> None:
         for viewport in self.viewports:
             viewport.render_world()
-
-    def is_viewport_visible(self, viewport: Mobject) -> bool:
-        return viewport in self.get_mobject_family_members()
 
     def add_mobjects_among(self, values: Iterable):
         """
@@ -437,15 +420,26 @@ class Scene(object):
         ))
         return self
 
+    def _remove_owned_mobjects(self, *mobjects: Mobject) -> None:
+        to_remove = set(extract_mobject_family_members(mobjects))
+        self.mobjects, changed = recursive_mobject_remove(
+            self.mobjects,
+            to_remove,
+        )
+        if not changed:
+            return
+        for mobject in self.mobjects:
+            if mobject.render_owner is not self:
+                mobject.set_render_owner(self)
+
     @affects_mobject_list
     def replace(self, mobject: Mobject, *replacements: Mobject):
         if mobject in self.mobjects:
             index = self.mobjects.index(mobject)
             self._remove_owned_mobjects(mobject)
             for replacement in replacements:
-                replacement._claim_render_owner(self)
+                replacement.set_render_owner(self)
             self.mobjects[index:index] = replacements
-            self._refresh_viewports()
         return self
 
     @affects_mobject_list
@@ -458,14 +452,16 @@ class Scene(object):
         For example, if the scene includes Group(m1, m2, m3), and we call scene.remove(m1),
         the desired behavior is for the scene to then include m2 and m3 (ungrouped).
         """
-        owners = {
-            owner
-            for mobject in mobjects_to_remove
-            for owner in mobject.get_family_render_owners()
-        }
-        for owner in owners:
-            owner._remove_owned_mobjects(*mobjects_to_remove)
-        self._refresh_viewports()
+        owner_to_mobjects = {}
+        for mobject in mobjects_to_remove:
+            owner = mobject.get_render_owner()
+            if owner is None:
+                owner = self
+            if owner not in owner_to_mobjects:
+                owner_to_mobjects[owner] = []
+            owner_to_mobjects[owner].append(mobject)
+        for owner, mobjects in owner_to_mobjects.items():
+            owner._remove_owned_mobjects(*mobjects)
 
     @affects_mobject_list
     def remove_all_except(self, *mobjects_to_keep : Mobject):
@@ -480,16 +476,12 @@ class Scene(object):
     def bring_to_back(self, *mobjects: Mobject):
         self.remove(*mobjects)
         for mobject in mobjects:
-            mobject._claim_render_owner(self)
+            mobject.set_render_owner(self)
         self.mobjects = list(mobjects) + self.mobjects
-        self._refresh_viewports()
         return self
 
     @affects_mobject_list
     def clear(self):
-        for mobject in self.mobjects:
-            if mobject._render_owner is self:
-                mobject._render_owner = None
         self.mobjects = []
         for viewport in self.viewports:
             if viewport.scene is self:
@@ -499,6 +491,9 @@ class Scene(object):
 
     def get_mobjects(self) -> list[Mobject]:
         return list(self.mobjects)
+
+    def get_active_mobjects(self) -> list[Mobject]:
+        return [self.frame, *self.mobjects]
 
     def get_mobject_copies(self) -> list[Mobject]:
         return [m.copy() for m in self.mobjects]
@@ -636,87 +631,24 @@ class Scene(object):
         self.num_plays += 1
 
     def begin_animations(self, animations: Iterable[Animation]) -> None:
-        for animation in animations:
-            for leaf in self._get_leaf_animations(animation):
-                leaf._viewport_owner = self._get_animation_viewport(leaf)
+        active_mobjects = self.get_active_mobjects()
 
+        for viewport in self.viewports:
+            active_mobjects.extend(viewport.get_active_mobjects())
+
+        all_mobjects = set(
+            extract_mobject_family_members(active_mobjects)
+        )
         for animation in animations:
             animation.begin()
-
-        for animation in animations:
-            self._add_animation_mobjects(animation)
-
-    def _add_animation_mobjects(self, animation: Animation) -> None:
-        leaves = self._get_leaf_animations(animation)
-        owners = {
-            self if leaf._viewport_owner is None else leaf._viewport_owner
-            for leaf in leaves
-        }
-
-        if len(owners) == 1:
-            self._add_animation_mobject_to_owner(
-                animation.mobject,
-                next(iter(owners)),
-            )
-            return
-
-        if isinstance(animation, Succession):
-            raise ValueError(
-                "A Succession cannot animate multiple render owners"
-            )
-        if isinstance(animation, AnimationGroup):
-            for subanimation in animation.animations:
-                self._add_animation_mobjects(subanimation)
-            return
-
-        raise ValueError("An animation cannot have multiple render owners")
-
-    def _add_animation_mobject_to_owner(
-        self,
-        mobject: Mobject,
-        owner,
-    ) -> None:
-        if mobject.get_render_owner() is owner:
-            return
-        if owner is self:
-            self.add(mobject)
-        else:
-            owner.add(mobject)
-
-    def _get_leaf_animations(self, animation: Animation) -> list[Animation]:
-        if isinstance(animation, AnimationGroup):
-            return [
-                leaf
-                for subanimation in animation.animations
-                for leaf in self._get_leaf_animations(subanimation)
-            ]
-        return [animation]
-
-    def _get_animation_viewport(self, animation: Animation):
-        related_mobjects = [animation.mobject]
-        for attr in (
-            "source_mobject",
-            "target_mobject",
-            "to_add_on_completion",
-        ):
-            mobject = getattr(animation, attr, None)
-            if isinstance(mobject, Mobject):
-                related_mobjects.append(mobject)
-
-        owners = {
-            owner
-            for mobject in related_mobjects
-            for owner in mobject.get_family_render_owners()
-        }
-        if len(owners) > 1:
-            raise ValueError(
-                "Animations between different viewports or between a "
-                "viewport and the main scene are not supported yet"
-            )
-        owner = next(iter(owners), None)
-        if owner is not None and owner is not self and not isinstance(owner, Viewport):
-            raise ValueError("The animation belongs to a different Scene")
-        return owner if isinstance(owner, Viewport) else None
+            # Anything animated that's not already in the
+            # scene gets added to the scene.  Note, for
+            # animated mobjects that are in the family of
+            # those on screen, this can result in a restructuring
+            # of the scene.mobjects list, which is usually desired.
+            if animation.mobject not in all_mobjects:
+                self.add(animation.mobject)
+                all_mobjects = all_mobjects.union(animation.mobject.get_family())
 
     def progress_through_animations(self, animations: Iterable[Animation]) -> None:
         last_t = 0
@@ -733,27 +665,10 @@ class Scene(object):
     def finish_animations(self, animations: Iterable[Animation]) -> None:
         for animation in animations:
             animation.finish()
-            self._clean_up_animation(animation)
-        if self.skip_animations:
-            self.update_mobjects(self.get_run_time(animations))
-        else:
-            self.update_mobjects(0)
-
-    def _clean_up_animation(self, animation: Animation) -> None:
-        if isinstance(animation, AnimationGroup):
-            for subanimation in animation.animations:
-                self._clean_up_animation(subanimation)
-            return
-
-        self._animation_cleanup_viewport = getattr(
-            animation,
-            "_viewport_owner",
-            None,
-        )
-        try:
             animation.clean_up_from_scene(self)
-        finally:
-            self._animation_cleanup_viewport = None
+        # Note that the passage of time during the animation, including
+        # for the case of skipped animations, is handled by update_frame
+        self.update_mobjects(0)
 
     @affects_mobject_list
     def play(
@@ -988,10 +903,16 @@ class Scene(object):
             basis,
             (screen_point - upper_left)[:2],
         )
-        return np.array([
+        viewport_coordinates = np.array([
             2 * horizontal - 1,
             1 - 2 * vertical,
             0,
+        ])
+        visible_width, visible_height = viewport.get_crop_factors()
+        return viewport_coordinates * np.array([
+            visible_width,
+            visible_height,
+            1,
         ])
 
     def _point_to_viewport_frame(
@@ -1013,6 +934,14 @@ class Scene(object):
         self,
         point: Vect3,
     ) -> tuple[CameraFrame, Viewport | None]:
+        if self.window is not None and any(
+            self.window.is_key_pressed(key)
+            for key in (
+                PygletWindowKeys.LCOMMAND,
+                PygletWindowKeys.RCOMMAND,
+            )
+        ):
+            return self.frame, None
         viewport = self.get_viewport_at_point(point)
         if viewport is None:
             return self.frame, None
@@ -1227,15 +1156,8 @@ class ViewportState():
         self.frame_euler_axes = viewport.frame.euler_axes
         self.frame_default_orientation = viewport.frame.default_orientation
         self.light_source_copy = self._get_mobject_copy(
-            viewport.light_source,
+            viewport.camera.light_source,
             getattr(last_state, "light_source_copy", None),
-        )
-
-        self.border = viewport.border
-        self.border_copy = (
-            viewport.border.copy()
-            if viewport.border is not None
-            else None
         )
 
         self.mobjects_to_copies = OrderedDict.fromkeys(
@@ -1275,23 +1197,17 @@ class ViewportState():
     def prepare_family(self) -> None:
         viewport = self.viewport
         Mobject.remove(viewport, *viewport.submobjects, recurse=False)
-        if self.border is None:
-            viewport.border = None
-        else:
-            self.border.become(self.border_copy, match_updaters=True)
-            viewport.border = self.border
-            Mobject.add(viewport, self.border)
 
     def restore(self, scene: Scene) -> None:
         viewport = self.viewport
         viewport.scene = scene
-        viewport.frame._render_owner = viewport
-        viewport.light_source._render_owner = viewport
+        viewport.frame.render_owner = viewport
+        viewport.camera.light_source.render_owner = viewport
 
         viewport.frame.become(self.frame_copy, match_updaters=True)
         viewport.frame.euler_axes = self.frame_euler_axes
         viewport.frame.default_orientation = self.frame_default_orientation
-        viewport.light_source.become(
+        viewport.camera.light_source.become(
             self.light_source_copy,
             match_updaters=True,
         )
@@ -1307,14 +1223,16 @@ class ViewportState():
 
         if viewport.camera is not None:
             viewport.camera.frame = viewport.frame
-            viewport.camera.light_source = viewport.light_source
 
 
 class SceneState():
     def __init__(self, scene: Scene, ignore: list[Mobject] | None = None):
         self.time = scene.time
         self.num_plays = scene.num_plays
-        self.mobjects_to_copies = OrderedDict.fromkeys(scene.mobjects)
+        self.mobjects_to_copies = OrderedDict.fromkeys([
+            scene.frame,
+            *scene.mobjects,
+        ])
         if ignore:
             for mob in ignore:
                 self.mobjects_to_copies.pop(mob, None)
@@ -1390,11 +1308,14 @@ class SceneState():
             for mob, mob_copy in self.mobjects_to_copies.items()
         ]
         for mobject in scene.mobjects:
-            if mobject._render_owner is scene:
-                mobject._render_owner = None
+            if mobject.render_owner is scene:
+                mobject.render_owner = None
         scene.mobjects = []
         for mobject in restored_mobjects:
-            mobject._claim_render_owner(scene)
+            if mobject is scene.frame:
+                mobject.render_owner = scene
+                continue
+            mobject.set_render_owner(scene)
             scene.mobjects.append(mobject)
         for viewport in scene.viewports:
             if viewport not in self.viewports and viewport.scene is scene:
@@ -1402,7 +1323,6 @@ class SceneState():
         scene.viewports = list(self.viewports)
         for viewport in scene.viewports:
             self.viewport_states[viewport].restore(scene)
-        scene._refresh_viewports()
 
 
 class EndScene(Exception):

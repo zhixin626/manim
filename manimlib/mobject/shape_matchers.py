@@ -45,6 +45,66 @@ class SurroundingRectangle(Rectangle):
         return self
 
 
+class SurroundingRectangleOutline(VMobject):
+    """A filled rectangular ring surrounding another mobject."""
+    def __init__(
+        self,
+        mobject: Mobject,
+        buff: float = 0,
+        thickness: float = 0.05,
+        color: ManimColor = YELLOW,
+        opacity: float = 1.0,
+        **kwargs,
+    ):
+        if thickness <= 0:
+            raise ValueError("thickness must be positive")
+        super().__init__(
+            fill_color=color,
+            fill_opacity=opacity,
+            stroke_width=0,
+            **kwargs,
+        )
+        self.mobject = mobject
+        self.buff = buff
+        self.thickness = thickness
+        self.surround(mobject)
+        if mobject.is_fixed_in_frame():
+            self.fix_in_frame()
+
+    def surround(self, mobject: Mobject, buff: float | None = None) -> Self:
+        self.mobject = mobject
+        self.buff = self.buff if buff is None else buff
+
+        center_width = mobject.get_width() + 2 * self.buff
+        center_height = mobject.get_height() + 2 * self.buff
+        inner_width = center_width - self.thickness
+        inner_height = center_height - self.thickness
+        if min(inner_width, inner_height) <= 0:
+            raise ValueError("thickness is too large for this outline")
+
+        outer = Rectangle(
+            width=center_width + self.thickness,
+            height=center_height + self.thickness,
+        ).move_to(mobject)
+        inner = Rectangle(
+            width=inner_width,
+            height=inner_height,
+        ).move_to(mobject)
+        inner.reverse_points()
+
+        self.clear_points()
+        self.add_subpath(outer.get_points())
+        self.add_subpath(inner.get_points())
+        return self
+
+    def set_buff(self, buff: float) -> Self:
+        return self.surround(self.mobject, buff)
+
+    def set_thickness(self, thickness: float) -> Self:
+        self.thickness = thickness
+        return self.surround(self.mobject)
+
+
 class BackgroundRectangle(SurroundingRectangle):
     def __init__(
         self,

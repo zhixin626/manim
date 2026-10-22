@@ -100,6 +100,34 @@ def color_gradient(
         for i, alpha in zip(floors, alphas_mod1)
     ]
 
+# 新增
+def color_from_gradient(
+    reference_colors,
+    alpha,
+    interp_by_hsl=False,
+):
+    alpha = np.clip(alpha, 0, 1)
+
+    if len(reference_colors) == 1:
+        return reference_colors[0]
+
+    value = alpha * (
+        len(reference_colors) - 1
+    )
+
+    index = min(
+        int(value),
+        len(reference_colors) - 2,
+    )
+
+    sub_alpha = value - index
+
+    return interpolate_color(
+        reference_colors[index],
+        reference_colors[index + 1],
+        sub_alpha,
+        interp_by_hsl=interp_by_hsl,
+    )
 
 def interpolate_color(
     color1: ManimColor,

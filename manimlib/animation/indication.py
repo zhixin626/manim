@@ -20,6 +20,7 @@ from manimlib.constants import GREY, YELLOW
 from manimlib.mobject.geometry import Circle
 from manimlib.mobject.geometry import Dot
 from manimlib.mobject.geometry import Line
+from manimlib.mobject.mobject import Mobject
 from manimlib.mobject.shape_matchers import SurroundingRectangle
 from manimlib.mobject.shape_matchers import Underline
 from manimlib.mobject.types.vectorized_mobject import VMobject
@@ -35,7 +36,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import Callable
     from manimlib.typing import ManimColor
-    from manimlib.mobject.mobject import Mobject
 
 
 class FocusOn(Transform):
@@ -132,6 +132,8 @@ class Flash(AnimationGroup):
             width=self.line_stroke_width
         )
         lines.add_updater(lambda l: l.move_to(self.point))
+        if isinstance(self.point, Mobject):
+            lines.match_render_owner(self.point)
         return lines
 
     def create_line_anims(self) -> list[Animation]:
@@ -154,7 +156,8 @@ class CircleIndicate(Transform):
     ):
         circle = Circle(stroke_color=stroke_color, stroke_width=stroke_width)
         circle.surround(mobject)
-        pre_circle = circle.copy().set_stroke(width=0)
+        circle.match_render_owner(mobject)          # 新增,要放在 copy 之前
+        pre_circle = circle.copy().set_stroke(width=0) # copy 会带上刚设的 owner
         pre_circle.scale(1 / scale_factor)
         super().__init__(
             pre_circle, circle,
@@ -202,16 +205,28 @@ class VShowPassingFlash(Animation):
         remover: bool = True,
         **kwargs
     ):
+        """
+            time_width : 控制高斯函数的sigma,不要超过vmobject的总长度
+            taper_width: 锥形占整个vmobject的比例,最好不要超过0.5
+            截断形高斯函数 from -3*sigma to 3*sigma
+            from -tw/2 to tw/2
+        """
         self.time_width = time_width
         self.taper_width = taper_width
         super().__init__(vmobject, remover=remover, **kwargs)
         self.mobject = vmobject
 
     def taper_kernel(self, x):
+        # 修改
+        if self.taper_width == 0:
+            return 1.0
+
         if x < self.taper_width:
-            return x
-        elif x > 1 - self.taper_width:
-            return 1.0 - x
+            return x / self.taper_width
+
+        if x > 1 - self.taper_width:
+            return (1 - x) / self.taper_width
+
         return 1.0
 
     def begin(self) -> None:
@@ -237,15 +252,15 @@ class VShowPassingFlash(Animation):
         # Create a gaussian such that 3 sigmas out on either side
         # will equals time_width
         tw = self.time_width
-        sigma = tw / 6
+        sigma = tw / 6 # 控制钟形曲线宽度
         mu = interpolate(-tw / 2, 1 + tw / 2, alpha)
         xs = np.linspace(0, 1, len(widths))
         zs = (xs - mu) / sigma
-        gaussian = np.exp(-0.5 * zs * zs)
-        gaussian[abs(xs - mu) > 3 * sigma] = 0
+        gaussian = np.exp(-0.5 * zs * zs) # 高度永远是1 带入标准高斯函数
+        gaussian[abs(xs - mu) > 3 * sigma] = 0 # 大于3sigma函数值已经衰减到约1%所以直接设置为0
 
         if len(widths * gaussian) !=0:
-            submobject.set_stroke(width=widths * gaussian)
+            submobject.set_stroke(width=widths * gaussian) # np.array * np.array
 
 
     def finish(self) -> None:
@@ -267,6 +282,7 @@ class FlashAround(VShowPassingFlash):
         **kwargs
     ):
         path = self.get_path(mobject, buff)
+        path.match_render_owner(mobject)           # 新增
         if mobject.is_fixed_in_frame():
             path.fix_in_frame()
         path.insert_n_curves(n_inserted_curves)
@@ -315,6 +331,7 @@ class AnimationOnSurroundingRectangle(AnimationGroup):
             stroke_color=stroke_color,
             buff=buff,
         )
+        rect.match_render_owner(mobject)          # 新增
         rect.add_updater(lambda r: r.move_to(mobject))
         super().__init__(self.RectAnimationType(rect, **kwargs))
 

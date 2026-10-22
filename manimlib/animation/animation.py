@@ -205,7 +205,6 @@ class Animation(object):
     def is_remover(self) -> bool:
         return self.remover
 
-
 def prepare_animation(anim: Animation | _AnimationBuilder):
     if isinstance(anim, _AnimationBuilder):
         return anim.build()

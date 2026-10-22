@@ -24,7 +24,7 @@ from manimlib.event_handler.event_listner import EventListener
 from manimlib.event_handler.event_type import EventType
 from manimlib.logger import log
 from manimlib.shader_wrapper import ShaderWrapper
-from manimlib.utils.color import color_gradient
+from manimlib.utils.color import color_gradient,color_from_gradient
 from manimlib.utils.color import color_to_rgb
 from manimlib.utils.color import get_colormap_list
 from manimlib.utils.color import rgb_to_hex
@@ -98,10 +98,9 @@ class Mobject(object):
         # Internal state
         self.submobjects: list[Mobject] = []
         self.parents: list[Mobject] = []
-        # The Scene or Viewport which renders this mobject directly.
-        # Only render roots carry an owner; submobjects inherit it through
-        # their parents.
-        self._render_owner = None
+        # The Scene or Viewport which renders this mobject.
+        # set_render_owner keeps this value consistent across the family.
+        self.render_owner = None
         self.family: list[Mobject] | None = [self]
         self.locked_data_keys: set[str] = set()
         self.const_data_keys: set[str] = set()
@@ -462,44 +461,44 @@ class Mobject(object):
 
     def get_render_owner(self):
         """Return the Scene or Viewport responsible for rendering this mobject."""
-        owners = {
-            mobject._render_owner
-            for mobject in (self, *self.get_ancestors())
-            if mobject._render_owner is not None
-        }
-        if len(owners) > 1:
-            raise ValueError("A mobject cannot have multiple render owners")
-        return next(iter(owners), None)
+        return self.render_owner
 
-    def get_family_render_owners(self) -> set:
-        """Return all direct owners touching this mobject's family."""
-        related_mobjects = [
-            *self.get_family(),
-            *self.get_ancestors(extended=True),
-        ]
-        return {
-            mobject._render_owner
-            for mobject in related_mobjects
-            if mobject._render_owner is not None
-        }
+    def set_render_owner(self, owner, recurse: bool = True) -> Self:
+        mobjects = self.get_family() if recurse else [self]
+        for mobject in mobjects:
+            mobject.render_owner = owner
+        return self
 
-    def _claim_render_owner(self, owner) -> Self:
-        """Transfer this family to ``owner`` and make self its render root."""
-        for old_owner in self.get_family_render_owners():
-            old_owner._remove_owned_mobjects(self)
-        for mobject in self.get_family():
-            mobject._render_owner = None
-        self._render_owner = owner
+    def match_render_owner(
+        self,
+        mobject: Mobject,
+        recurse: bool = True,
+    ) -> Self:
+        self.set_render_owner(mobject.get_render_owner(), recurse=recurse)
         return self
 
     def add(self, *mobjects: Mobject) -> Self:
         if self in mobjects:
             raise Exception("Mobject cannot contain self")
+
+        owner = self.get_render_owner()
+
+        # 先完整检查，避免只修改了一部分
         for mobject in mobjects:
+            child_owner = mobject.get_render_owner()
+            if child_owner is not None and child_owner is not owner:
+                raise ValueError(
+                    "Cannot add a mobject from another render owner"
+                )
+
+        # 检查通过后再统一修改
+        for mobject in mobjects:
+            mobject.set_render_owner(owner)
             if mobject not in self.submobjects:
                 self.submobjects.append(mobject)
             if self not in mobject.parents:
                 mobject.parents.append(self)
+
         self.note_changed_family()
         return self
 
@@ -537,6 +536,8 @@ class Mobject(object):
         return self
 
     def insert_submobject(self, index: int, new_submob: Mobject) -> Self:
+        self.add(new_submob)
+        self.submobjects.remove(new_submob)
         self.submobjects.insert(index, new_submob)
         self.note_changed_family()
         return self
@@ -680,19 +681,9 @@ class Mobject(object):
                     stash[attr] = value
                     null_value = [] if isinstance(value, list) else None
                     setattr(self, attr, null_value)
-
-            family_render_owners = {
-                mobject: mobject._render_owner
-                for mobject in self.get_family()
-            }
-            for mobject in family_render_owners:
-                mobject._render_owner = None
-            try:
-                return func(self, *args, **kwargs)
-            finally:
-                self.__dict__.update(stash)
-                for mobject, owner in family_render_owners.items():
-                    mobject._render_owner = owner
+            result = func(self, *args, **kwargs)
+            self.__dict__.update(stash)
+            return result
         return wrapper
 
     @stash_mobject_pointers
@@ -716,7 +707,7 @@ class Mobject(object):
         result.parents = []
         result.target = None
         result.saved_state = None
-        result._render_owner = None
+        result.render_owner = self.render_owner
 
         # copy.copy is only a shallow copy, so the internal
         # data which are numpy arrays or other mobjects still
@@ -1001,6 +992,21 @@ class Mobject(object):
             mob._handle_scale_side_effects(scale_factor)
         return self
 
+    def scale_submobjects(
+        self,
+        scale_factor: float | npt.ArrayLike,
+        about_edge: Vect3 = ORIGIN,
+    ) -> Self:
+        #  新增
+        for submob in self.submobjects:
+            submob.scale(
+                scale_factor,
+                about_edge=about_edge,
+            )
+
+        self.refresh_bounding_box()
+        return self
+
     def _handle_scale_side_effects(self, scale_factor):
         # In case subclasses, such as DecimalNumber, need to make
         # any other changes when the size gets altered
@@ -1106,13 +1112,19 @@ class Mobject(object):
     def align_on_border(
         self,
         direction: Vect3,
-        buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFF
+        buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFF,
+        frame_shape: tuple[float, float] | None = None,
     ) -> Self:
         """
         Direction just needs to be a vector pointing towards side or
         corner in the 2d plane.
         """
-        target_point = np.sign(direction) * (FRAME_X_RADIUS, FRAME_Y_RADIUS, 0)
+        frame_radii = (
+            (FRAME_X_RADIUS, FRAME_Y_RADIUS)
+            if frame_shape is None
+            else np.array(frame_shape) / 2
+        )
+        target_point = np.sign(direction) * (*frame_radii, 0)
         point_to_align = self.get_bounding_box_point(direction)
         shift_val = target_point - point_to_align - buff * np.array(direction)
         shift_val = shift_val * abs(np.sign(direction))
@@ -1122,16 +1134,72 @@ class Mobject(object):
     def to_corner(
         self,
         corner: Vect3 = LEFT + DOWN,
-        buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFF
+        buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFF,
+        frame_shape: tuple[float, float] | None = None,
     ) -> Self:
-        return self.align_on_border(corner, buff)
+        return self.align_on_border(corner, buff, frame_shape)
 
     def to_edge(
         self,
         edge: Vect3 = LEFT,
-        buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFF
+        buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFF,
+        frame_shape: tuple[float, float] | None = None,
     ) -> Self:
-        return self.align_on_border(edge, buff)
+        return self.align_on_border(edge, buff, frame_shape)
+
+    def to_mobject_corner(
+        self,
+        mobject,
+        corner=UP+RIGHT,
+        buff=DEFAULT_MOBJECT_TO_MOBJECT_BUFF,
+        outside=False,
+    ):
+        # 新增
+        target_point = mobject.get_corner(corner)
+
+        if outside:
+            point_to_align = self.get_corner(-corner)
+            buff_direction = corner
+        else:
+            point_to_align = self.get_corner(corner)
+            buff_direction = -corner
+
+        shift_val = (
+            target_point
+            - point_to_align
+            + buff * np.array(buff_direction)
+        )
+        shift_val[2] = 0
+
+        self.shift(shift_val)
+        return self
+
+    def to_mobject_edge(
+        self,
+        mobject,
+        edge=DOWN,
+        buff=DEFAULT_MOBJECT_TO_MOBJECT_BUFF,
+        outside=False,
+    ):
+        # 新增
+        target_point = mobject.get_edge_center(edge)
+
+        if outside:
+            point_to_align = self.get_edge_center(-edge)
+            buff_direction = edge
+        else:
+            point_to_align = self.get_edge_center(edge)
+            buff_direction = -edge
+
+        shift_val = (
+            target_point
+            - point_to_align
+            + buff * np.array(buff_direction)
+        )
+        shift_val[2] = 0
+
+        self.shift(shift_val)
+        return self
 
     def next_to(
         self,
@@ -1459,26 +1527,48 @@ class Mobject(object):
     def get_opacities(self) -> float:
         return self.data["rgba"][:, 3]
 
-    def set_color_by_gradient(self, *colors: ManimColor) -> Self:
+    def set_color_by_gradient(self, *colors: ManimColor,**kwargs) -> Self:
         if self.has_points():
             self.set_color(colors)
         else:
-            self.set_submobject_colors_by_gradient(*colors)
+            self.set_submobject_colors_by_gradient(*colors,**kwargs)
         return self
 
-    def set_submobject_colors_by_gradient(self, *colors: ManimColor, interp_by_hsl=False) -> Self:
-        if len(colors) == 0:
-            raise Exception("Need at least one color")
-        elif len(colors) == 1:
-            return self.set_color(*colors)
-
-        # mobs = self.family_members_with_points()
+    def set_submobject_colors_by_gradient(
+        self,
+        *colors,
+        proportion_func=None,  # 新增
+        interp_by_hsl=False,
+    ):
         mobs = self.submobjects
-        new_colors = color_gradient(colors, len(mobs), interp_by_hsl=interp_by_hsl)
 
-        for mob, color in zip(mobs, new_colors):
-            mob.set_color(color)
-        return self
+        if proportion_func is None:
+            new_colors = color_gradient(
+                colors,
+                len(mobs),
+                interp_by_hsl=interp_by_hsl,
+            )
+
+            for mob, color in zip(
+                mobs,
+                new_colors,
+            ):
+                mob.set_color(color)
+
+            return self
+        else:
+            for mob in mobs:
+                alpha = proportion_func(mob)
+
+                color = color_from_gradient(
+                    colors,
+                    alpha,
+                    interp_by_hsl=interp_by_hsl,
+                )
+
+                mob.set_color(color)
+
+            return self
 
     def fade(self, darkness: float = 0.5, recurse: bool = True) -> Self:
         self.set_opacity(1.0 - darkness, recurse=recurse)
@@ -2262,6 +2352,30 @@ class Group(Mobject, Generic[SubmobjectType]):
     # This is just here to make linters happy with references to things like Group(...)[0]
     def __getitem__(self, index) -> SubmobjectType:
         return super().__getitem__(index)
+
+    def add(self, *mobjects):
+        if not all(isinstance(mob, Mobject) for mob in mobjects):
+            raise TypeError("Only Mobjects can be added to Group")
+
+        owners = set()
+
+        if self.get_render_owner() is not None:
+            owners.add(self.get_render_owner())
+
+        for mobject in mobjects:
+            owner = mobject.get_render_owner()
+            if owner is not None:
+                owners.add(owner)
+
+        if len(owners) > 1:
+            raise ValueError(
+                "All mobjects must have the same render owner"
+            )
+
+        if self.get_render_owner() is None and owners:
+            self.set_render_owner(next(iter(owners)))
+
+        return super().add(*mobjects)
 
 
 class Point(Mobject):

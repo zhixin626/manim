@@ -5,6 +5,7 @@ import numpy as np
 import moderngl_window as mglw
 from moderngl_window.context.pyglet.window import Window as PygletWindow
 from moderngl_window.timers.clock import Timer
+from pyglet.window import key as PygletWindowKeys
 from functools import wraps
 import screeninfo
 
@@ -42,6 +43,7 @@ class Window(PygletWindow):
         self.default_size = size or self.get_default_size(full_screen)
         self.default_position = position or self.position_from_string(position_string)
         self.pressed_keys = set()
+        self.command_modified_keys = set()
 
         super().__init__(samples=samples)
         self.to_default_position()
@@ -57,6 +59,7 @@ class Window(PygletWindow):
         `scene.reload()` was requested, which will create new scene instances.
         """
         self.pressed_keys.clear()
+        self.command_modified_keys.clear()
         self._has_undrawn_event = True
 
         self.scene = scene
@@ -199,6 +202,14 @@ class Window(PygletWindow):
     @note_undrawn_event
     def on_key_press(self, symbol: int, modifiers: int) -> None:
         self.pressed_keys.add(symbol)  # Modifiers?
+        if (
+            modifiers & PygletWindowKeys.MOD_COMMAND
+            and symbol not in (
+                PygletWindowKeys.LCOMMAND,
+                PygletWindowKeys.RCOMMAND,
+            )
+        ):
+            self.command_modified_keys.add(symbol)
         super().on_key_press(symbol, modifiers)
         if not self.scene:
             return
@@ -207,10 +218,33 @@ class Window(PygletWindow):
     @note_undrawn_event
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         self.pressed_keys.difference_update({symbol})  # Modifiers?
+        self.command_modified_keys.difference_update({symbol})
+        if (
+            symbol in (
+                PygletWindowKeys.LCOMMAND,
+                PygletWindowKeys.RCOMMAND,
+            )
+            and not any(
+                key in self.pressed_keys
+                for key in (
+                    PygletWindowKeys.LCOMMAND,
+                    PygletWindowKeys.RCOMMAND,
+                )
+            )
+        ):
+            # Cocoa may omit key-up events for keys used with Command.
+            self.pressed_keys.difference_update(self.command_modified_keys)
+            self.command_modified_keys.clear()
         super().on_key_release(symbol, modifiers)
         if not self.scene:
             return
         self.scene.on_key_release(symbol, modifiers)
+
+    @note_undrawn_event
+    def on_deactivate(self) -> None:
+        self.pressed_keys.clear()
+        self.command_modified_keys.clear()
+        super().on_deactivate()
 
     @note_undrawn_event
     def on_resize(self, width: int, height: int) -> None:

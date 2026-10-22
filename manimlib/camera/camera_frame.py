@@ -10,6 +10,8 @@ from manimlib.constants import DEG, RADIANS
 from manimlib.constants import FRAME_SHAPE
 from manimlib.constants import DOWN, LEFT, ORIGIN, OUT, RIGHT, UP
 from manimlib.constants import PI
+from manimlib.constants import GREY
+from manimlib.mobject.frame import Rectangle
 from manimlib.mobject.mobject import Mobject
 from manimlib.utils.space_ops import normalize
 from manimlib.utils.simple_functions import clip
@@ -271,7 +273,7 @@ class CameraFrame(Mobject):
         point4d = [*point, 0 if relative else 1]
         return np.dot(point4d, inv_view.T)[:3]
 
-    def get_pretend_fix_in_frame_func(
+    def get_pretend_mobject_fix_in_frame_func(
         self,
     ) -> Callable[[np.ndarray], np.ndarray]:
         inv_view = self.get_inv_view_matrix()
@@ -279,11 +281,19 @@ class CameraFrame(Mobject):
         translation = inv_view[:3, 3]
         return lambda points: points @ rotation.T + translation
 
-    def pretend_fix_in_frame(self, mob: Mobject) -> Mobject:
+    def pretend_mobject_fix_in_frame(self, mob: Mobject) -> Mobject:
         """
         Convert a fixed-in-frame mobject to equivalent world coordinates.
         """
-        func = self.get_pretend_fix_in_frame_func()
-        mob.unfix_from_frame()
+        func = self.get_pretend_mobject_fix_in_frame_func()
+        if mob.is_fixed_in_frame():
+            mob.unfix_from_frame()
         mob.apply_points_function(func, about_point=None, about_edge=None)
         return mob
+
+    def get_frame_rectangle(self):
+        width,height=self.get_width(),self.get_height()
+        rec=Rectangle(width,height,fill_color=GREY,fill_opacity=0.5,stroke_opacity=0)
+        func = self.get_pretend_mobject_fix_in_frame_func()
+        rec.apply_points_function(func, about_point=None, about_edge=None)
+        return rec

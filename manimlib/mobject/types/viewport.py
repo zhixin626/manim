@@ -5,9 +5,9 @@ import numpy as np
 
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
-from manimlib.constants import BLACK, DL, DR, UL, UR
-from manimlib.mobject.mobject import Mobject, Point
-from manimlib.mobject.shape_matchers import SurroundingRectangle
+from manimlib.constants import BLACK, DL, DR, FRAME_SHAPE, UL, UR,BLUE
+from manimlib.mobject.mobject import Mobject
+from manimlib.mobject.geometry import Rectangle
 from manimlib.shader_wrapper import ShaderWrapper
 from manimlib.utils.family_ops import extract_mobject_family_members
 from manimlib.utils.family_ops import recursive_mobject_remove
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 class Viewport(Mobject):
     """A rectangular view of mobjects rendered by an independent camera."""
 
+    resolution: tuple[int, int] = (1920, 1080)
     shader_folder: str = "image"
     data_dtype: Sequence[Tuple[str, type, Tuple[int]]] = [
         ("point", np.float32, (3,)),
@@ -35,19 +36,20 @@ class Viewport(Mobject):
 
     def __init__(
         self,
-        width: float = 6.0,
+        width: float | None = None,
         height: float | None = None,
-        resolution: tuple[int, int] = (960, 540),
         background_color: ManimColor = BLACK,
         background_opacity: float = 1.0,
         frame_config: dict | None = None,
         light_source_position: Vect3 = np.array([-10, 10, 10]),
         **kwargs,
     ):
-        self.resolution = tuple(map(int, resolution))
-        if min(self.resolution) <= 0:
-            raise ValueError("Viewport resolution values must be positive")
-        if height is None:
+        if width is None and height is None:
+            height = FRAME_HEIGHT / 2
+            width = height * self.resolution[0] / self.resolution[1]
+        elif width is None:
+            width = height * self.resolution[0] / self.resolution[1]
+        elif height is None:
             height = width * self.resolution[1] / self.resolution[0]
         self.viewport_width = width
         self.viewport_height = height
@@ -60,19 +62,16 @@ class Viewport(Mobject):
         self.texture: moderngl.Texture | None = None
         self.parent_camera: ParentCamera | None = None
         self.scene: Scene | None = None
+        self.frozen = False
 
         self.frame = CameraFrame(**(frame_config or {}))
-        self.light_source = Point(self.light_source_position)
         super().__init__(texture_paths={}, **kwargs)
         self.source_viewport: Viewport = self
-        self.frame._render_owner = self
-        self.light_source._render_owner = self
-        self.border: SurroundingRectangle | None = None
+        self.frame.render_owner = self
 
     def init_data(self) -> None:
         super().init_data(length=6)
         self.data["point"][:] = [UL, DL, UR, DR, UR, DL]
-        # An FBO texture has its origin at the lower-left, unlike image file data.
         self.data["im_coords"][:] = [
             (0, 1), (0, 0), (1, 1),
             (1, 0), (1, 1), (0, 0),
@@ -82,6 +81,98 @@ class Viewport(Mobject):
     def init_points(self) -> None:
         self.set_width(self.viewport_width, stretch=True)
         self.set_height(self.viewport_height, stretch=True)
+        self.refresh_crop()
+
+    def get_crop_factors(self) -> tuple[float, float]:
+        """Return the visible fractions of the 16:9 source texture."""
+        source_aspect = self.resolution[0] / self.resolution[1]
+        viewport_aspect = self.get_width() / self.get_height()
+        if viewport_aspect > source_aspect:
+            return 1.0, source_aspect / viewport_aspect
+        return viewport_aspect / source_aspect, 1.0
+
+    def get_visible_frame_shape(self) -> tuple[float, float]:
+        """Return the cropped frame shape used by fixed-in-frame mobjects."""
+        visible_width, visible_height = self.get_crop_factors()
+        return (
+            FRAME_SHAPE[0] * visible_width,
+            FRAME_SHAPE[1] * visible_height,
+        )
+
+    def get_visible_frame_rectangle(self,**kwargs):
+        final_kwargs = dict(fill_opacity=0.5, fill_color=BLUE, stroke_opacity=0)
+        final_kwargs.update(kwargs)
+        rec=Rectangle(*self.get_visible_frame_shape(),**final_kwargs)
+        self.own(rec)
+        func = self.frame.get_pretend_mobject_fix_in_frame_func()
+        rec.apply_points_function(func, about_point=None, about_edge=None)
+        return rec
+
+    def point_to_scene(self, point: Vect3) -> np.ndarray:
+        """Map a point in this Viewport's world onto its main-scene rectangle."""
+        source = self.get_source_viewport()
+        frame = source.frame
+
+        frame_point = frame.to_fixed_frame_point(point)
+        z_factor = frame.get_scale() / frame.get_focal_distance()
+        perspective = 1 - z_factor * frame_point[2]
+        if np.isclose(perspective, 0):
+            raise ValueError("Point lies on the Viewport camera plane")
+        frame_point = frame_point / perspective
+
+        frame_scale = frame.get_scale()
+        half_frame_shape = np.array([
+            0.5 * frame.get_width() / frame_scale,
+            0.5 * frame.get_height() / frame_scale,
+        ])
+        visible_width, visible_height = self.get_crop_factors()
+        x, y = (
+            frame_point[:2]
+            / half_frame_shape
+            / np.array([visible_width, visible_height])
+        )
+
+        upper_left, lower_left, upper_right = self.get_points()[:3]
+        horizontal = 0.5 * (x + 1)
+        vertical = 0.5 * (1 - y)
+        scene_point = (
+            upper_left
+            + horizontal * (upper_right - upper_left)
+            + vertical * (lower_left - upper_left)
+        )
+
+        if self.is_fixed_in_frame():
+            if source.parent_camera is None:
+                raise RuntimeError(
+                    "Add the Viewport to a Scene before converting fixed-frame points"
+                )
+            return source.parent_camera.frame.from_fixed_frame_point(scene_point)
+        return scene_point
+
+    def p2s(self, point: Vect3) -> np.ndarray:
+        return self.point_to_scene(point)
+
+    def refresh_crop(self) -> Viewport:
+        """Center-crop the fixed 16:9 texture to the Viewport's shape."""
+        if not self.has_points():
+            return self
+        visible_width, visible_height = self.get_crop_factors()
+        u_min = 0.5 * (1 - visible_width)
+        u_max = 0.5 * (1 + visible_width)
+        v_min = 0.5 * (1 - visible_height)
+        v_max = 0.5 * (1 + visible_height)
+        # An FBO texture has its origin at the lower-left.
+        self.data["im_coords"][:] = [
+            (u_min, v_max), (u_min, v_min), (u_max, v_max),
+            (u_max, v_min), (u_max, v_max), (u_min, v_min),
+        ]
+        return self
+
+    def stretch(self, factor: float, dim: int, **kwargs) -> Viewport:
+        super().stretch(factor, dim, **kwargs)
+        if dim in (0, 1):
+            self.refresh_crop()
+        return self
 
     def init_shader_wrapper(self, ctx: moderngl.Context) -> None:
         if self.texture is None:
@@ -123,9 +214,9 @@ class Viewport(Mobject):
             samples=0,
         )
         self.camera.frame = self.frame
-        self.camera.light_source = self.light_source
-        # Preserve the vertical field of view and crop or extend horizontally
-        # to match the render texture's aspect ratio.
+        self.camera.light_source.render_owner = self
+        # The child world is always rendered as 16:9.  The Viewport's shape
+        # only selects a centered crop of that fixed source image.
         self.camera.resize_frame_shape(fixed_dimension=True)
         self.frame.make_shape_default()
         self.texture = self.camera.fbo.color_attachments[0]
@@ -139,8 +230,17 @@ class Viewport(Mobject):
     def get_source_viewport(self) -> Viewport:
         return self.source_viewport
 
-    def is_render_source(self) -> bool:
-        return self.source_viewport is self
+    def freeze(self) -> Viewport:
+        """Keep the current texture and stop updating this viewport's world."""
+        source = self.get_source_viewport()
+        source.frozen = True
+        return self
+
+    def unfreeze(self) -> Viewport:
+        """Resume updating and rendering this viewport's world."""
+        source = self.get_source_viewport()
+        source.frozen = False
+        return self
 
     def sync_with_source(self) -> Viewport:
         source = self.get_source_viewport()
@@ -151,7 +251,6 @@ class Viewport(Mobject):
         self.texture = source.texture
         self.parent_camera = source.parent_camera
         self.frame = source.frame
-        self.light_source = source.light_source
         self.mobjects = source.mobjects
         if texture_changed:
             self.shader_wrapper = None
@@ -163,6 +262,8 @@ class Viewport(Mobject):
         if source is not self:
             source.render_world()
             return
+        if self.frozen:
+            return
         if self.camera is None:
             raise RuntimeError("The Viewport has not been added to a Scene")
         self.camera.capture(*self.mobjects)
@@ -172,8 +273,10 @@ class Viewport(Mobject):
         if source is not self:
             source.update_world(dt)
             return
+        if self.frozen:
+            return
         self.frame.update(dt)
-        self.light_source.update(dt)
+        self.camera.light_source.update(dt)
         for mobject in self.mobjects:
             mobject.update(dt)
 
@@ -181,32 +284,27 @@ class Viewport(Mobject):
         source = self.get_source_viewport()
         if source is not self:
             return source.has_world_updaters()
+        if self.frozen:
+            return False
         return any(
             mobject.has_updaters()
             for mobject in (
                 self.frame,
-                self.light_source,
+                self.camera.light_source,
                 *self.mobjects,
             )
         )
 
-    def add_border(self, buff: float = 0, **style) -> Viewport:
-        self.remove_border()
-        self.border = SurroundingRectangle(self, buff=buff, **style)
-        Mobject.add(self, self.border)
-        return self
-
-    def remove_border(self) -> Viewport:
-        if self.border is not None:
-            Mobject.remove(self, self.border, recurse=False)
-            self.border = None
-        return self
-
-    def set_submobjects(self, submobjects: list[Mobject]) -> Viewport:
-        if self.submobjects == submobjects:
-            return self
-        Mobject.remove(self, *self.submobjects, recurse=False)
-        Mobject.add(self, *submobjects)
+    def own(self, *mobjects: Mobject) -> Viewport:
+        """Transfer mobjects to this Viewport without displaying them."""
+        source = self.get_source_viewport()
+        for mobject in mobjects:
+            current_owner = mobject.get_render_owner()
+            if current_owner is source:
+                continue
+            if current_owner is not None:
+                current_owner.remove(mobject)
+            mobject.set_render_owner(source)
         return self
 
     def add(self, *mobjects: Mobject) -> Viewport:
@@ -214,13 +312,9 @@ class Viewport(Mobject):
         if source is not self:
             source.add(*mobjects)
             return self
-        self._add_owned_mobjects(*mobjects)
+        self.own(*mobjects)
+        self.mobjects.extend(mobjects)
         return self
-
-    def _add_owned_mobjects(self, *mobjects: Mobject) -> None:
-        for mobject in mobjects:
-            mobject._claim_render_owner(self)
-            self.mobjects.append(mobject)
 
     def remove(self, *mobjects: Mobject) -> Viewport:
         source = self.get_source_viewport()
@@ -230,35 +324,31 @@ class Viewport(Mobject):
         self._remove_owned_mobjects(*mobjects)
         return self
 
-    def _remove_owned_mobjects(self, *mobjects: Mobject) -> None:
-        to_remove = set(extract_mobject_family_members(mobjects))
-        old_mobjects = list(self.mobjects)
+    def _remove_owned_mobjects(self, *mobjects):
+        to_remove = set(
+            extract_mobject_family_members(mobjects)
+        )
         new_mobjects, changed = recursive_mobject_remove(
             self.mobjects,
             to_remove,
         )
-        if not changed:
-            return
-        self.mobjects[:] = new_mobjects
-        for mobject in old_mobjects:
-            if mobject._render_owner is self:
-                mobject._render_owner = None
-        for mobject in self.mobjects:
-            mobject._render_owner = self
+        if changed:
+            self.mobjects[:] = new_mobjects
 
     def clear(self) -> Viewport:
         source = self.get_source_viewport()
-        if source is not self:
-            source.clear()
-            return self
-        for mobject in self.mobjects:
-            if mobject._render_owner is self:
-                mobject._render_owner = None
-        self.mobjects.clear()
+        source.mobjects.clear()
         return self
 
     def get_mobjects(self) -> list[Mobject]:
         return list(self.get_source_viewport().mobjects)
+
+    def get_active_mobjects(self) -> list[Mobject]:
+        source = self.get_source_viewport()
+        active_mobjects = [source.frame, *source.mobjects]
+        if source.camera is not None:
+            active_mobjects.insert(1, source.camera.light_source)
+        return active_mobjects
 
     def copy(self, deep: bool = False) -> Viewport:
         """Return an independent display of the same live rendered world."""
@@ -270,7 +360,6 @@ class Viewport(Mobject):
         result.texture = source.texture
         result.parent_camera = source.parent_camera
         result.frame = source.frame
-        result.light_source = source.light_source
         result.mobjects = source.mobjects
         return result
 
