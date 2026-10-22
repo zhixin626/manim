@@ -33,6 +33,8 @@ class Viewport(Mobject):
         ("opacity", np.float32, (1,)),
     ]
     render_primitive: int = moderngl.TRIANGLES
+    # 缩小显示时用 mipmap 采样，避免细线在镜头移动时闪烁
+    use_mipmaps: bool = True
 
     def __init__(
         self,
@@ -220,6 +222,11 @@ class Viewport(Mobject):
         self.camera.resize_frame_shape(fixed_dimension=True)
         self.frame.make_shape_default()
         self.texture = self.camera.fbo.color_attachments[0]
+        if self.use_mipmaps:
+            self.texture.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+            # 先生成一次：冻结后从未渲染的 viewport 也需要完整的 mipmap，
+            # 否则采样不完整的纹理会得到纯黑
+            self.texture.build_mipmaps()
         self.shader_wrapper = None
         self._data_has_changed = True
 
@@ -267,6 +274,8 @@ class Viewport(Mobject):
         if self.camera is None:
             raise RuntimeError("The Viewport has not been added to a Scene")
         self.camera.capture(*self.mobjects)
+        if self.use_mipmaps:
+            self.texture.build_mipmaps()
 
     def update_world(self, dt: float = 0) -> None:
         source = self.get_source_viewport()
