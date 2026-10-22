@@ -426,11 +426,18 @@ class Scene(object):
             self.mobjects,
             to_remove,
         )
-        if not changed:
-            return
-        for mobject in self.mobjects:
-            if mobject.render_owner is not self:
-                mobject.set_render_owner(self)
+        if changed:
+            for mobject in self.mobjects:
+                if mobject.render_owner is not self:
+                    mobject.set_render_owner(self)
+        # 离开场景的物体回到未分配状态，之后可以放进任何容器或 viewport。
+        # Viewport 不这样做：own 过的物体移除后仍记得自己属于哪个 viewport。
+        released = [m for m in to_remove if m.render_owner is self]
+        if released:
+            displayed = set(extract_mobject_family_members(self.mobjects))
+            for mobject in released:
+                if mobject not in displayed:
+                    mobject.render_owner = None
 
     @affects_mobject_list
     def replace(self, mobject: Mobject, *replacements: Mobject):

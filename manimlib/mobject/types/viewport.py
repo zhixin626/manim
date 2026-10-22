@@ -5,7 +5,7 @@ import numpy as np
 
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
-from manimlib.constants import BLACK, DL, DR, FRAME_SHAPE, UL, UR,BLUE
+from manimlib.constants import BLACK, DL, DR, FRAME_HEIGHT, FRAME_SHAPE, UL, UR,BLUE
 from manimlib.mobject.mobject import Mobject
 from manimlib.mobject.geometry import Rectangle
 from manimlib.shader_wrapper import ShaderWrapper

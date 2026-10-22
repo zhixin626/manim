@@ -481,25 +481,29 @@ class Mobject(object):
         if self in mobjects:
             raise Exception("Mobject cannot contain self")
 
-        owner = self.get_render_owner()
-
+        # None 表示尚未分配，不参与冲突检查。
+        # 只统一 self 和新子物体，不沿 parents 往上传：
+        # 旧的 group 和 render group 也挂在 parents 里，往上传会把 owner 传回已移除的物体。
+        owners = list(dict.fromkeys(
+            mob.render_owner
+            for mob in (self, *mobjects)
+            if mob.render_owner is not None
+        ))
         # 先完整检查，避免只修改了一部分
-        for mobject in mobjects:
-            child_owner = mobject.get_render_owner()
-            if child_owner is not None and child_owner is not owner:
-                raise ValueError(
-                    "Cannot add a mobject from another render owner"
-                )
+        if len(owners) > 1:
+            raise ValueError(
+                "Cannot add a mobject from another render owner"
+            )
 
-        # 检查通过后再统一修改
         for mobject in mobjects:
-            mobject.set_render_owner(owner)
             if mobject not in self.submobjects:
                 self.submobjects.append(mobject)
             if self not in mobject.parents:
                 mobject.parents.append(self)
-
         self.note_changed_family()
+
+        if owners:
+            self.set_render_owner(owners[0])
         return self
 
     def remove(
@@ -2356,25 +2360,6 @@ class Group(Mobject, Generic[SubmobjectType]):
     def add(self, *mobjects):
         if not all(isinstance(mob, Mobject) for mob in mobjects):
             raise TypeError("Only Mobjects can be added to Group")
-
-        owners = set()
-
-        if self.get_render_owner() is not None:
-            owners.add(self.get_render_owner())
-
-        for mobject in mobjects:
-            owner = mobject.get_render_owner()
-            if owner is not None:
-                owners.add(owner)
-
-        if len(owners) > 1:
-            raise ValueError(
-                "All mobjects must have the same render owner"
-            )
-
-        if self.get_render_owner() is None and owners:
-            self.set_render_owner(next(iter(owners)))
-
         return super().add(*mobjects)
 
 
