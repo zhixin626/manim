@@ -123,6 +123,32 @@ def test_viewport_default_size():
     assert viewport.get_height() > 0
 
 
+def test_animation_group_keeps_owners_apart():
+    scene = make_scene()
+    viewport = Viewport(width=4)
+    inside, outside, fresh = Dot(), Square(), Circle()
+    viewport.own(inside)
+    scene.add(outside)
+
+    group = AnimationGroup(FadeIn(inside), FadeIn(outside), FadeIn(fresh))
+
+    assert inside.get_render_owner() is viewport
+    assert outside.get_render_owner() is scene
+    assert fresh.get_render_owner() is None
+
+    scene.add(group.group)
+    assert inside in viewport.mobjects
+    assert outside in scene.mobjects and fresh in scene.mobjects
+    assert inside not in scene.mobjects
+    assert group.group not in scene.mobjects
+
+
+def test_same_owner_animation_group_unchanged():
+    a, b = Dot(), Square()
+    group = AnimationGroup(FadeIn(a), FadeIn(b))
+    assert type(group.group) is VGroup
+
+
 if __name__ == "__main__":
     tests = [
         value for name, value in list(globals().items())

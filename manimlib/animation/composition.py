@@ -4,6 +4,7 @@ from manimlib.animation.animation import Animation
 from manimlib.animation.animation import prepare_animation
 from manimlib.mobject.mobject import _AnimationBuilder
 from manimlib.mobject.mobject import Group
+from manimlib.mobject.mobject import MixedOwnerGroup
 from manimlib.mobject.types.vectorized_mobject import VGroup
 from manimlib.mobject.types.vectorized_mobject import VMobject
 from manimlib.utils.bezier import integer_interpolate
@@ -41,8 +42,13 @@ class AnimationGroup(Animation):
         self.run_time = self.max_end_time if run_time < 0 else run_time
         self.lag_ratio = lag_ratio
         mobs = remove_list_redundancies([a.mobject for a in self.animations])
+        owners = {mob.get_render_owner() for mob in mobs}
         if group is not None:
             self.group = group
+        elif len(owners) > 1 and owners != {None}:
+            # 子动画分属不同的 Scene / Viewport（或有的还未分配），只打包、不统一 owner，
+            # 否则未分配的物体会被别人的 viewport 收养
+            self.group = MixedOwnerGroup(*mobs)
         elif group_type is not None:
             self.group = group_type(*mobs)
         elif all(isinstance(anim.mobject, VMobject) for anim in animations):

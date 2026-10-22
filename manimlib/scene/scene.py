@@ -342,6 +342,17 @@ class Scene(object):
             return self
         return wrapper
 
+    @staticmethod
+    def _split_mixed_owner_groups(mobjects) -> list[Mobject]:
+        """把 MixedOwnerGroup 拆成成员，让每个成员交给自己的 owner。"""
+        result = []
+        for mobject in mobjects:
+            if mobject.unifies_render_owner:
+                result.append(mobject)
+            else:
+                result.extend(Scene._split_mixed_owner_groups(mobject.submobjects))
+        return result
+
     def own(self, *mobjects: Mobject) -> Self:
         for mobject in mobjects:
             current_owner = mobject.get_render_owner()
@@ -358,6 +369,7 @@ class Scene(object):
         Mobjects will be displayed, from background to
         foreground in the order with which they are added.
         """
+        new_mobjects = self._split_mixed_owner_groups(new_mobjects)
         self.remove(*new_mobjects)
         for mobject in new_mobjects:
             owner = mobject.get_render_owner()
@@ -459,6 +471,7 @@ class Scene(object):
         For example, if the scene includes Group(m1, m2, m3), and we call scene.remove(m1),
         the desired behavior is for the scene to then include m2 and m3 (ungrouped).
         """
+        mobjects_to_remove = self._split_mixed_owner_groups(mobjects_to_remove)
         owner_to_mobjects = {}
         for mobject in mobjects_to_remove:
             owner = mobject.get_render_owner()

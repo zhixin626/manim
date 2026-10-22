@@ -67,6 +67,9 @@ class Mobject(object):
     """
     dim: int = 3
     shader_folder: str = ""
+    # False 表示只是把物体打包在一起（如 AnimationGroup 内部的 group），
+    # add 时不统一 render owner，Scene.add 时会拆开、各自送回自己的 owner
+    unifies_render_owner: bool = True
     render_primitive: int = moderngl.TRIANGLE_STRIP
     # Must match in attributes of vert shader
     data_dtype: np.dtype = np.dtype([
@@ -484,7 +487,7 @@ class Mobject(object):
         # None 表示尚未分配，不参与冲突检查。
         # 只统一 self 和新子物体，不沿 parents 往上传：
         # 旧的 group 和 render group 也挂在 parents 里，往上传会把 owner 传回已移除的物体。
-        owners = list(dict.fromkeys(
+        owners = [] if not self.unifies_render_owner else list(dict.fromkeys(
             mob.render_owner
             for mob in (self, *mobjects)
             if mob.render_owner is not None
@@ -2361,6 +2364,15 @@ class Group(Mobject, Generic[SubmobjectType]):
         if not all(isinstance(mob, Mobject) for mob in mobjects):
             raise TypeError("Only Mobjects can be added to Group")
         return super().add(*mobjects)
+
+
+class MixedOwnerGroup(Group):
+    """
+    把属于不同 Scene / Viewport 的物体打包在一起，例如一个 AnimationGroup
+    同时动主场景的管道和 viewport 里的点。它本身不属于任何 owner，
+    Scene.add / Scene.remove 会把它拆开，把每个成员交给自己的 owner。
+    """
+    unifies_render_owner = False
 
 
 class Point(Mobject):
