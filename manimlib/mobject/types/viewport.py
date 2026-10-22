@@ -240,6 +240,11 @@ class Viewport(Mobject):
     def freeze(self) -> Viewport:
         """Keep the current texture and stop updating this viewport's world."""
         source = self.get_source_viewport()
+        # 先按当前状态渲染一次再冻结。跳过动画（-s、-se）时 viewport 可能从没渲染过，
+        # 不渲染的话冻住的是一张旧的、甚至空白的纹理。
+        if source.camera is not None and not source.frozen:
+            source.render_world()
+            source.parent_camera.fbo.use()
         source.frozen = True
         return self
 
