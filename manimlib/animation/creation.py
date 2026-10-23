@@ -114,7 +114,9 @@ class DrawBorderThenFill(Animation):
             sm.set_stroke(
                 color=self.stroke_color or sm.get_stroke_color(),
                 width=self.stroke_width,
-                behind=self.mobject.stroke_behind,
+                # Per submobject: a slice like text[3:] is a fresh VGroup whose
+                # own stroke_behind is False even when its glyphs have a backstroke
+                behind=sm.stroke_behind,
             )
         return outline
 
