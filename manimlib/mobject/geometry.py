@@ -15,6 +15,7 @@ from manimlib.mobject.types.vectorized_mobject import VMobject
 from manimlib.utils.bezier import quadratic_bezier_points_for_arc
 from manimlib.utils.iterables import adjacent_n_tuples
 from manimlib.utils.iterables import adjacent_pairs
+from manimlib.utils.iterables import resize_with_interpolation
 from manimlib.utils.simple_functions import clip
 from manimlib.utils.simple_functions import fdiv
 from manimlib.utils.space_ops import angle_between_vectors
@@ -1028,10 +1029,16 @@ class StrokeArrow(Line):
         self.data['stroke_width'][-ntp:, 0] = tip_width * np.linspace(1, 0, ntp)
         return self
 
+    @Mobject.affects_data
     def reset_tip(self) -> Self:
+        # Rebuilding the points resets per-point colors, so keep any gradient
+        stroke_rgba = self.data['stroke_rgba'].copy()
         self.set_points_by_ends(
             self.get_start(), self.get_end(),
             path_arc=self.path_arc
+        )
+        self.data['stroke_rgba'][:] = resize_with_interpolation(
+            stroke_rgba, self.get_num_points()
         )
         return self
 
