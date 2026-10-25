@@ -26,10 +26,18 @@ class TransformMatchingParts(AnimationGroup):
         matched_pairs: Iterable[tuple[Mobject, Mobject]] = [],
         match_animation: type = Transform,
         mismatch_animation: type = Transform,
+        fade_in_animation: type | None = None,
+        fade_out_animation: type | None = None,
         run_time: float = 2,
         lag_ratio: float = 0,
         **kwargs,
     ):
+        """
+        Pieces of the target with no match in the source fade in from the
+        source's center by default; pass fade_in_animation (e.g. FadeIn) to
+        have them appear in place instead. fade_out_animation does the same
+        for unmatched pieces of the source.
+        """
         self.source = source
         self.target = target
         self.match_animation = match_animation
@@ -55,17 +63,23 @@ class TransformMatchingParts(AnimationGroup):
         for source_piece in self.source_pieces:
             if any([source_piece in anim.mobject.get_family() for anim in self.anims]):
                 continue
-            self.anims.append(FadeOutToPoint(
-                source_piece, target.get_center(),
-                **self.anim_config
-            ))
+            if fade_out_animation is not None:
+                self.anims.append(fade_out_animation(source_piece, **self.anim_config))
+            else:
+                self.anims.append(FadeOutToPoint(
+                    source_piece, target.get_center(),
+                    **self.anim_config
+                ))
         for target_piece in self.target_pieces:
             if any([target_piece in anim.mobject.get_family() for anim in self.anims]):
                 continue
-            self.anims.append(FadeInFromPoint(
-                target_piece, source.get_center(),
-                **self.anim_config
-            ))
+            if fade_in_animation is not None:
+                self.anims.append(fade_in_animation(target_piece, **self.anim_config))
+            else:
+                self.anims.append(FadeInFromPoint(
+                    target_piece, source.get_center(),
+                    **self.anim_config
+                ))
 
         super().__init__(
             *self.anims,
