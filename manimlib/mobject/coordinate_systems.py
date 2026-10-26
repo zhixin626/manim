@@ -491,6 +491,18 @@ class Axes(VGroup, CoordinateSystem):
         self.shift(-self.c2p(0,0,0))
         return self
 
+    def copy(self, deep: bool = False) -> Self:
+        result = super().copy(deep)
+        # self.axes is not itself a submobject, so Mobject.copy leaves it
+        # pointing at this object's axes; c2p on the copy would then mix
+        # the copy's origin with the original's axes
+        result.axes = VGroup(*(
+            getattr(result, name)
+            for name in ("x_axis", "y_axis", "z_axis")
+            if hasattr(result, name)
+        ))
+        return result
+
     def create_axis(
         self,
         range_terms: RangeSpecifier,
