@@ -427,8 +427,11 @@ class VShaderWrapper(ShaderWrapper):
         gl.glBlendEquation(gl.GL_FUNC_ADD)
         fill_tx_vao.render()
 
-        # Return to original blending state
-        gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
+        # Return to original blending state (alpha blended separately, see Camera.init_context)
+        gl.glBlendFuncSeparate(
+            gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA,
+            gl.GL_ONE, gl.GL_ONE_MINUS_SRC_ALPHA
+        )
 
     # Static method returning one shared value across all VShaderWrappers
     @lru_cache

@@ -5,7 +5,8 @@ import numpy as np
 
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
-from manimlib.constants import BLACK, DL, DR, FRAME_HEIGHT, FRAME_SHAPE, UL, UR,BLUE
+from manimlib.constants import BLACK, DL, DR, FRAME_HEIGHT, FRAME_SHAPE, ORIGIN, RIGHT, UL, UP, UR,BLUE
+from manimlib.logger import log
 from manimlib.mobject.mobject import Mobject
 from manimlib.mobject.geometry import Rectangle
 from manimlib.shader_wrapper import ShaderWrapper
@@ -26,7 +27,8 @@ class Viewport(Mobject):
     """A rectangular view of mobjects rendered by an independent camera."""
 
     resolution: tuple[int, int] = (1920, 1080)
-    shader_folder: str = "image"
+    # 自己的着色器：采样时把预乘的 alpha 除回去，透明背景下细线才不会变细
+    shader_folder: str = "viewport"
     data_dtype: Sequence[Tuple[str, type, Tuple[int]]] = [
         ("point", np.float32, (3,)),
         ("im_coords", np.float32, (2,)),
@@ -44,8 +46,17 @@ class Viewport(Mobject):
         background_opacity: float = 1.0,
         frame_config: dict | None = None,
         light_source_position: Vect3 = np.array([-10, 10, 10]),
+        resolution: tuple[int, int] | None = None,
+        match_parent_stroke: bool = False,
         **kwargs,
     ):
+        """
+        resolution: 纹理分辨率，默认 1920x1080；要把主镜头推进来、让它占满屏幕时，给它更高的分辨率（如 3840x2160）才不会糊。
+        match_parent_stroke: 线宽按 viewport 在屏幕上的大小自动补偿，里面的线和主场景同样线宽的线看起来一样粗。
+        """
+        if resolution is not None:
+            self.resolution = tuple(resolution)
+        self.match_parent_stroke = match_parent_stroke
         if width is None and height is None:
             height = FRAME_HEIGHT / 2
             width = height * self.resolution[0] / self.resolution[1]
@@ -55,7 +66,8 @@ class Viewport(Mobject):
             height = width * self.resolution[1] / self.resolution[0]
         self.viewport_width = width
         self.viewport_height = height
-        self.background_color = background_color
+        # 透明背景时清屏颜色必须是黑色，纹理才是标准的预乘 alpha
+        self.background_color = BLACK if background_opacity == 0 else background_color
         self.background_opacity = background_opacity
         self.light_source_position = np.array(light_source_position, dtype=float)
 
@@ -245,6 +257,12 @@ class Viewport(Mobject):
         if source.camera is not None and not source.frozen:
             source.render_world()
             source.parent_camera.fbo.use()
+        if source.camera is None and not source.frozen:
+            log.warning(
+                "Viewport.freeze() was called before the Viewport was added to a Scene, "
+                "so it freezes a blank image and nothing added later will show. "
+                "Freeze it after its contents have been drawn."
+            )
         source.frozen = True
         return self
 
@@ -278,6 +296,7 @@ class Viewport(Mobject):
             return
         if self.camera is None:
             raise RuntimeError("The Viewport has not been added to a Scene")
+        self.camera.stroke_scale = self.get_stroke_compensation() if self.match_parent_stroke else 1.0
         self.camera.capture(*self.mobjects)
         if self.use_mipmaps:
             self.texture.build_mipmaps()
@@ -308,6 +327,48 @@ class Viewport(Mobject):
                 *self.mobjects,
             )
         )
+
+    def get_stroke_compensation(self) -> float:
+        """
+        线宽是按各自镜头的屏幕大小算的；viewport 的画面缩进它在父场景里的矩形后线会变细，
+        返回的倍数乘到线宽上，看起来就和父场景里的线一样粗。
+        """
+        if self.parent_camera is None:
+            return 1.0
+        parent_height = self.parent_camera.frame.get_height()
+        return parent_height * self.get_crop_factors()[1] / self.get_height()
+
+    def s2p(self, point: Vect3) -> np.ndarray:
+        """
+        p2s 的反过程：父场景里的点 → 这个 Viewport 世界里的点。
+        假设 viewport 的镜头没有 3D 旋转（平面镜头），这时 p2s 是平面上的仿射变换。
+        """
+        origin = self.p2s(ORIGIN)
+        basis = np.array([self.p2s(RIGHT) - origin, self.p2s(UP) - origin])[:, :2].T
+        x, y = np.linalg.solve(basis, (np.array(point) - origin)[:2])
+        return np.array([x, y, 0.0])
+
+    def give_to_scene(self, *mobjects: Mobject) -> Viewport:
+        """
+        把这个 Viewport 世界里的物体交给它所在的父场景，画面上看起来没动：
+        每个点换算到它显示在父场景里的位置，再换 owner。
+        会顺便解冻，免得冻住的画面里还留着这些物体；什么时候再冻由调用的地方决定。
+        """
+        owner = self.get_render_owner()
+        self.unfreeze()
+        for mobject in mobjects:
+            mobject.apply_function(self.p2s)
+        owner.own(*mobjects)
+        owner.add(*mobjects)
+        return self
+
+    def take_from_scene(self, *mobjects: Mobject) -> Viewport:
+        """give_to_scene 的反过程：把父场景里的物体收进这个 Viewport，画面上看起来没动。"""
+        self.unfreeze()
+        for mobject in mobjects:
+            mobject.apply_function(self.s2p)
+        self.add(*mobjects)
+        return self
 
     def own(self, *mobjects: Mobject) -> Viewport:
         """Transfer mobjects to this Viewport without displaying them."""

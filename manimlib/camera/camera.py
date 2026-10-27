@@ -80,6 +80,12 @@ class Camera(object):
 
         self.ctx.enable(moderngl.PROGRAM_POINT_SIZE)
         self.ctx.enable(moderngl.BLEND)
+        # alpha 单独按 ONE, ONE_MINUS_SRC_ALPHA 混合，画到透明背景上时 alpha 才是对的（否则是 a²），
+        # Viewport 的透明背景纹理才能正确合成；颜色的混合方式和原来一样
+        self.ctx.blend_func = (
+            moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA,
+            moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA,
+        )
 
     def init_fbo(self) -> None:
         # This is the buffer used when writing to a video/image file
@@ -255,6 +261,7 @@ class Camera(object):
                 frame_scale / frame.get_focal_distance(),
             ),
             pixel_size=self.get_pixel_size(),
+            stroke_scale=getattr(self, "stroke_scale", 1.0),  # Viewport 用来补偿线宽，见 Viewport.match_parent_stroke
             camera_position=tuple(cam_pos),
             light_position=tuple(light_pos),
         )
