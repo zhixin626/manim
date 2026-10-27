@@ -1166,6 +1166,25 @@ class Scene(object):
         ))
 
 
+def _extra_attributes_match(mobject: Mobject, mobject_copy: Mobject) -> bool:
+    """looks_identical 只比较点数据；快照沿用旧副本前，还要确认 z_index、stroke_behind 也没变。"""
+    return all(
+        sm.z_index == sm_copy.z_index
+        and getattr(sm, "stroke_behind", None) == getattr(sm_copy, "stroke_behind", None)
+        for sm, sm_copy in zip(mobject.get_family(), mobject_copy.get_family())
+    )
+
+
+def _restore_extra_attributes(mobject: Mobject, mobject_copy: Mobject) -> None:
+    """become 只拷贝数据；回溯时把 z_index、stroke_behind 也恢复成快照里的值。"""
+    for sm, sm_copy in zip(mobject.get_family(), mobject_copy.get_family()):
+        sm.z_index = sm_copy.z_index
+        behind = getattr(sm_copy, "stroke_behind", None)
+        if behind is not None and sm.stroke_behind != behind:
+            sm.stroke_behind = behind
+            sm.refresh_shader_wrapper_id()
+
+
 class ViewportState():
     def __init__(self, viewport: Mobject, last_state=None):
         self.viewport = viewport
@@ -1173,6 +1192,7 @@ class ViewportState():
             viewport.frame,
             getattr(last_state, "frame_copy", None),
         )
+        self.frozen = viewport.get_source_viewport().frozen
         self.frame_euler_axes = viewport.frame.euler_axes
         self.frame_default_orientation = viewport.frame.default_orientation
         self.light_source_copy = self._get_mobject_copy(
@@ -1200,6 +1220,7 @@ class ViewportState():
             previous_copy is not None
             and previous_copy.looks_identical(mobject)
             and previous_copy.updaters == mobject.updaters
+            and _extra_attributes_match(mobject, previous_copy)
         ):
             return previous_copy
         return mobject.copy()
@@ -1207,6 +1228,7 @@ class ViewportState():
     def matches(self, state) -> bool:
         return all((
             self.viewport is state.viewport,
+            self.frozen == state.frozen,
             self.frame_copy is state.frame_copy,
             self.frame_euler_axes == state.frame_euler_axes,
             self.frame_default_orientation is state.frame_default_orientation,
@@ -1236,6 +1258,8 @@ class ViewportState():
             mobject.become(mobject_copy, match_updaters=True)
             for mobject, mobject_copy in self.mobjects_to_copies.items()
         ]
+        for mobject, mobject_copy in self.mobjects_to_copies.items():
+            _restore_extra_attributes(mobject, mobject_copy)
         viewport.clear()
         viewport.add(*restored_mobjects)
 
@@ -1261,7 +1285,7 @@ class SceneState():
         for mob in self.mobjects_to_copies:
             # If it hasn't changed since the last state, just point to the
             # same copy as before
-            if mob in last_m2c and last_m2c[mob].looks_identical(mob):
+            if mob in last_m2c and last_m2c[mob].looks_identical(mob) and _extra_attributes_match(mob, last_m2c[mob]):
                 self.mobjects_to_copies[mob] = last_m2c[mob]
             else:
                 self.mobjects_to_copies[mob] = mob.copy()
@@ -1327,6 +1351,8 @@ class SceneState():
             mob.become(mob_copy, match_updaters=True)
             for mob, mob_copy in self.mobjects_to_copies.items()
         ]
+        for mob, mob_copy in self.mobjects_to_copies.items():
+            _restore_extra_attributes(mob, mob_copy)
         for mobject in scene.mobjects:
             if mobject.render_owner is scene:
                 mobject.render_owner = None
@@ -1343,6 +1369,12 @@ class SceneState():
         scene.viewports = list(self.viewports)
         for viewport in scene.viewports:
             self.viewport_states[viewport].restore(scene)
+        # 冻结状态最后恢复：所有物体都回到快照里的样子之后，冻着的窗口重新渲染一次再冻，
+        # 否则它显示的还是回溯前（后面段落里）冻住的画面
+        for viewport in scene.viewports:
+            viewport.unfreeze()
+            if self.viewport_states[viewport].frozen:
+                viewport.freeze()
 
 
 class EndScene(Exception):
