@@ -285,6 +285,8 @@ class FlashAround(VShowPassingFlash):
         path.match_render_owner(mobject)           # 新增
         if mobject.is_fixed_in_frame():
             path.fix_in_frame()
+        # Draw at the same depth as the target, e.g. above a dimming mask
+        path.set_z_index(mobject.z_index)
         path.insert_n_curves(n_inserted_curves)
         path.set_points(path.get_points_without_null_curves())
         path.set_stroke(color, stroke_width)
