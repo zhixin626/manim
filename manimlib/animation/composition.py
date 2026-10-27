@@ -49,7 +49,8 @@ class AnimationGroup(Animation):
             # 子动画分属不同的 Scene / Viewport（或有的还未分配），只打包、不统一 owner，
             # 否则未分配的物体会被别人的 viewport 收养
             self.group = MixedOwnerGroup(*mobs)
-        elif any(mob.z_index != 0 for mob in mobs):
+        elif any(sm.z_index != 0 for mob in mobs for sm in mob.get_family()):
+            # 要看整个家族：嵌套的 AnimationGroup 里，内层组自己的 z_index 是 0，设了 z_index 的是更深的成员
             # Scene 只按顶层物体的 z_index 排序，打包成普通 Group 时组的 z_index 是 0，
             # 成员自己的 z_index 就失效了（比如本该在遮罩上面的被压到下面）；
             # MixedOwnerGroup 在加进场景时会拆开，每个成员按自己的 z_index 排
