@@ -14,6 +14,7 @@ from manimlib.constants import RED
 from manimlib.mobject.mobject import Mobject
 from manimlib.mobject.frame import FullScreenRectangle
 from manimlib.module_loader import ModuleLoader
+from manimlib.scene.variable_snapshot import VariableSnapshot
 
 
 from typing import TYPE_CHECKING
@@ -77,6 +78,7 @@ class InteractiveSceneEmbed:
             i2m=scene.i2m,
             checkpoint_paste=self.checkpoint_paste,
             clear_checkpoints=self.checkpoint_manager.clear_checkpoints,
+            checkpoint_variables=self.checkpoint_manager.set_track_variables,
             reload=self.reload_scene  # Defined below
         )
 
@@ -198,6 +200,13 @@ class InteractiveSceneEmbed:
 class CheckpointManager:
     def __init__(self):
         self.checkpoint_states: dict[str, list[tuple[Mobject, Mobject]]] = dict()
+        # 回溯时连交互界面里的变量一起还原（见 variable_snapshot.py）；出问题时 checkpoint_variables(False) 关掉
+        self.track_variables = True
+        self.variable_snapshots: dict[str, VariableSnapshot] = dict()
+
+    def set_track_variables(self, track: bool = True):
+        """开关变量快照。只影响之后新记下的检查点。"""
+        self.track_variables = track
 
     def checkpoint_paste(self, shell, scene):
         """
@@ -213,7 +222,7 @@ class CheckpointManager:
         code_string = "\n".join(clean_lines)
         code_string = textwrap.dedent(code_string)
         checkpoint_key = self.get_leading_comment(code_string)
-        self.handle_checkpoint_key(scene, checkpoint_key)
+        self.handle_checkpoint_key(scene, checkpoint_key, shell.user_ns)
         shell.run_cell(code_string)
 
     @staticmethod
@@ -223,11 +232,14 @@ class CheckpointManager:
             return leading_line
         return ""
 
-    def handle_checkpoint_key(self, scene, key: str):
+    def handle_checkpoint_key(self, scene, key: str, namespace: dict | None = None):
         if not key:
             return
         elif key in self.checkpoint_states:
-            # Revert to checkpoint
+            # Revert to checkpoint: variables first, so the scene state wins for anything in the scene
+            snapshot = self.variable_snapshots.get(key)
+            if snapshot is not None and namespace is not None:
+                snapshot.restore(namespace)
             scene.restore_state(self.checkpoint_states[key])
 
             # Clear out any saved states that show up later
@@ -235,8 +247,12 @@ class CheckpointManager:
             index = all_keys.index(key)
             for later_key in all_keys[index + 1:]:
                 self.checkpoint_states.pop(later_key)
+                self.variable_snapshots.pop(later_key, None)
         else:
             self.checkpoint_states[key] = scene.get_state()
+            if self.track_variables and namespace is not None:
+                self.variable_snapshots[key] = VariableSnapshot(namespace, scene)
 
     def clear_checkpoints(self):
         self.checkpoint_states = dict()
+        self.variable_snapshots = dict()
