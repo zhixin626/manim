@@ -6,7 +6,6 @@ import numpy as np
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
 from manimlib.constants import BLACK, DL, DR, FRAME_HEIGHT, FRAME_SHAPE, ORIGIN, RIGHT, UL, UP, UR,BLUE
-from manimlib.logger import log
 from manimlib.mobject.mobject import Mobject
 from manimlib.mobject.geometry import Rectangle
 from manimlib.shader_wrapper import ShaderWrapper
@@ -257,12 +256,6 @@ class Viewport(Mobject):
         if source.camera is not None and not source.frozen:
             source.render_world()
             source.parent_camera.fbo.use()
-        if source.camera is None and not source.frozen:
-            log.warning(
-                "Viewport.freeze() was called before the Viewport was added to a Scene, "
-                "so it freezes a blank image and nothing added later will show. "
-                "Freeze it after its contents have been drawn."
-            )
         source.frozen = True
         return self
 
