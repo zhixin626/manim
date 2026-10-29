@@ -63,6 +63,26 @@ ALL_MODIFIERS = PygletWindowKeys.MOD_CTRL | PygletWindowKeys.MOD_COMMAND | Pygle
 # Note, a lot of the functionality here is still buggy and very much a work in progress.
 
 
+def get_reorient_call(frame) -> str:
+    """
+    Code that puts a frame back where it is now, e.g. "reorient(0, 0, 0, (1.0, 2.0, 0.0), 9.55)".
+    When the center is the origin it is left out, so the height must then be passed by keyword:
+    as the fourth positional argument it would be read as the center.
+    """
+    center = frame.get_center()
+    height = frame.get_height()
+    theta, phi, gamma = (frame.get_euler_angles() / DEG).round().astype(int)  # 29.9999° 不该变成 29
+
+    args = [f"{theta}, {phi}, {gamma}"]
+    has_center = any(center != 0)
+    if has_center:
+        args.append(str(tuple(round(float(v), 2) for v in center)))
+    if not np.isclose(height, FRAME_HEIGHT):
+        height_str = "{:.2f}".format(height)
+        args.append(height_str if has_center else f"height={height_str}")
+    return f"reorient({', '.join(args)})"
+
+
 class InteractiveScene(Scene):
     """
     To select mobjects on screen, hold ctrl and move the mouse to highlight a region,
@@ -640,20 +660,7 @@ class InteractiveScene(Scene):
     # Copying code to recreate state
     def copy_frame_positioning(self):
         frame, _ = self.get_frame_at_point(self.mouse_point.get_center())
-        center = frame.get_center()
-        height = frame.get_height()
-        angles = frame.get_euler_angles()
-
-        call = f"reorient("
-        theta, phi, gamma = (angles / DEG).astype(int)
-        call += f"{theta}, {phi}, {gamma}"
-        if any(center != 0):
-            rounded = tuple(round(float(v), 2) for v in center)
-            call += f", {rounded}"
-        if not np.isclose(height, FRAME_HEIGHT):
-            call += ", {:.2f}".format(height)
-        call += ")"
-        pyperclip.copy(call)
+        pyperclip.copy(get_reorient_call(frame))
 
     def copy_cursor_position(self):
         pyperclip.copy(str(tuple(self.mouse_point.get_center().round(2))))
