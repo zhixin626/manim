@@ -99,13 +99,14 @@ class CameraFrame(Mobject):
     def get_gamma(self):
         return self.get_euler_angles()[2]
 
-    def fit_to(self, mobject: Mobject, margin: float = 1.0) -> Self:
+    def fit_to(self, mobject: Mobject, buff: float = 1.0) -> Self:
         """
-        镜头刚好框住 mobject（例如推进一个 Viewport 让它占满屏幕），margin 是四周留的余量倍数。
+        镜头刚好框住 mobject（例如推进一个 Viewport 让它占满屏幕）。
+        buff 是倍数：1 是刚好框住，1.15 是四周共留出 15% 的余量。
         可以和 .animate 一起用：frame.animate.fit_to(viewport)。
         """
         aspect = self.get_width() / self.get_height()
-        self.set_height(max(mobject.get_height(), mobject.get_width() / aspect) * margin)
+        self.set_height(max(mobject.get_height(), mobject.get_width() / aspect) * buff)
         self.move_to(mobject)
         return self
 
