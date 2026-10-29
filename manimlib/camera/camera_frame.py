@@ -99,14 +99,16 @@ class CameraFrame(Mobject):
     def get_gamma(self):
         return self.get_euler_angles()[2]
 
-    def fit_to(self, mobject: Mobject, buff: float = 1.0) -> Self:
+    def fit_to(self, mobject: Mobject, buff: float = 0.0) -> Self:
         """
         镜头刚好框住 mobject（例如推进一个 Viewport 让它占满屏幕）。
-        buff 是倍数：1 是刚好框住，1.15 是四周共留出 15% 的余量。
+        buff 和 next_to、SurroundingRectangle 一样是绝对距离：mobject 四周至少各留 buff。
         可以和 .animate 一起用：frame.animate.fit_to(viewport)。
         """
         aspect = self.get_width() / self.get_height()
-        self.set_height(max(mobject.get_height(), mobject.get_width() / aspect) * buff)
+        height = mobject.get_height() + 2 * buff
+        width = mobject.get_width() + 2 * buff
+        self.set_height(max(height, width / aspect))
         self.move_to(mobject)
         return self
 
