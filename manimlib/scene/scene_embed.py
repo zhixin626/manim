@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import pyperclip
 import textwrap
+import time
 import traceback
 
 from IPython.terminal import pt_inputhooks
@@ -88,6 +89,7 @@ class InteractiveSceneEmbed:
             while not context.input_is_ready():
                 if not self.scene.is_window_closing():
                     self.scene.update_frame(dt=0)
+                time.sleep(1 / 60)  # 等输入时别空转占满 CPU，60 次/秒处理窗口事件就够流畅
             if self.scene.is_window_closing():
                 self.shell.ask_exit()
 

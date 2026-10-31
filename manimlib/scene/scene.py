@@ -240,6 +240,14 @@ class Scene(object):
         self.get_image().show()
 
     def update_frame(self, dt: float = 0, force_draw: bool = False) -> None:
+        if self.window and dt == 0 and not force_draw and not self.window.has_undrawn_event():
+            # 交互模式下空闲：时间没走、窗口也没有新事件，画面不会变，
+            # 就不跑 updater、不渲染，只处理窗口事件
+            if self.is_window_closing():
+                raise EndScene()
+            self.window._window.dispatch_events()
+            return
+
         self.increment_time(dt)
         self.update_mobjects(dt)
         if self.skip_animations and not force_draw:
@@ -247,12 +255,6 @@ class Scene(object):
 
         if self.is_window_closing():
             raise EndScene()
-
-        if self.window and dt == 0 and not self.window.has_undrawn_event() and not force_draw:
-            # In this case, there's no need for new rendering, but we
-            # shoudl still listen for new events
-            self.window._window.dispatch_events()
-            return
 
         self.render_viewports()
         self.camera.capture(*self.render_groups)
