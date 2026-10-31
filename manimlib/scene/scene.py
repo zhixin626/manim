@@ -137,6 +137,9 @@ class Scene(object):
         # Items associated with interaction
         self.mouse_point = Point()
         self.mouse_drag_point = Point()
+        # 拖动、按住 d/f 移动鼠标这类连续操作，开始时锁定作用的世界，鼠标移出 viewport 也不换
+        self.drag_frame_target: tuple[CameraFrame, Viewport | None] | None = None
+        self.key_pan_frame_target: tuple[CameraFrame, Viewport | None] | None = None
         self.hold_on_wait = self.presenter_mode
         self.quit_interaction = False
 
@@ -970,6 +973,13 @@ class Scene(object):
             return self.frame, None
         return viewport.get_source_viewport().frame, viewport
 
+    def get_key_pan_symbols(self) -> tuple[int, int]:
+        """按住后移动鼠标就转视角（d）、平移镜头（f）的两个键。"""
+        return (
+            ord(manim_config.key_bindings.pan_3d),
+            ord(manim_config.key_bindings.pan),
+        )
+
     def _get_frame_pan_delta(
         self,
         point: Vect3,
@@ -1022,7 +1032,7 @@ class Scene(object):
         if propagate_event is not None and propagate_event is False:
             return
 
-        frame, viewport = self.get_frame_at_point(point)
+        frame, viewport = self.key_pan_frame_target or self.get_frame_at_point(point)
         # Handle perspective changes
         if self.window.is_key_pressed(ord(manim_config.key_bindings.pan_3d)):
             ff_d_point = self._get_frame_rotation_delta(
@@ -1046,7 +1056,7 @@ class Scene(object):
     ) -> None:
         self.mouse_drag_point.move_to(point)
         if self.drag_to_pan:
-            frame, viewport = self.get_frame_at_point(point)
+            frame, viewport = self.drag_frame_target or self.get_frame_at_point(point)
             frame.shift(-self._get_frame_pan_delta(point, d_point, viewport))
 
         event_data = {"point": point, "d_point": d_point, "buttons": buttons, "modifiers": modifiers}
@@ -1061,6 +1071,7 @@ class Scene(object):
         mods: int
     ) -> None:
         self.mouse_drag_point.move_to(point)
+        self.drag_frame_target = self.get_frame_at_point(point)  # 从哪个世界开始拖，松开前一直拖它
         event_data = {"point": point, "button": button, "mods": mods}
         propagate_event = EVENT_DISPATCHER.dispatch(EventType.MousePressEvent, **event_data)
         if propagate_event is not None and propagate_event is False:
@@ -1072,6 +1083,7 @@ class Scene(object):
         button: int,
         mods: int
     ) -> None:
+        self.drag_frame_target = None
         event_data = {"point": point, "button": button, "mods": mods}
         propagate_event = EVENT_DISPATCHER.dispatch(EventType.MouseReleaseEvent, **event_data)
         if propagate_event is not None and propagate_event is False:
@@ -1106,6 +1118,8 @@ class Scene(object):
         symbol: int,
         modifiers: int
     ) -> None:
+        if symbol in self.get_key_pan_symbols():
+            self.key_pan_frame_target = None
         event_data = {"symbol": symbol, "modifiers": modifiers}
         propagate_event = EVENT_DISPATCHER.dispatch(EventType.KeyReleaseEvent, **event_data)
         if propagate_event is not None and propagate_event is False:
@@ -1122,6 +1136,9 @@ class Scene(object):
             log.warning("The value of the pressed key is too large.")
             return
 
+        if symbol in self.get_key_pan_symbols() and self.key_pan_frame_target is None:
+            # 按下 d/f 时鼠标在哪个世界，松开前移动鼠标都转、移那个世界的镜头
+            self.key_pan_frame_target = self.get_frame_at_point(self.mouse_point.get_center())
         event_data = {"symbol": symbol, "modifiers": modifiers}
         propagate_event = EVENT_DISPATCHER.dispatch(EventType.KeyPressEvent, **event_data)
         if propagate_event is not None and propagate_event is False:
