@@ -88,7 +88,7 @@ class InteractiveSceneEmbed:
         def inputhook(context):
             while not context.input_is_ready():
                 if not self.scene.is_window_closing():
-                    self.scene.update_frame(dt=0)
+                    self.scene.update_frame(dt=0, event_only=True)
                 time.sleep(1 / 60)  # 等输入时别空转占满 CPU，60 次/秒处理窗口事件就够流畅
             if self.scene.is_window_closing():
                 self.shell.ask_exit()

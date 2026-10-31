@@ -280,16 +280,23 @@ class Viewport(Mobject):
             self._data_has_changed = True
         return self
 
-    def render_world(self) -> None:
+    def render_world(self, only_if_changed: bool = False) -> None:
+        """
+        only_if_changed：交互模式下只由鼠标、键盘事件触发的帧，时间没走，
+        世界里没有 updater、线宽补偿也没变（主画面没缩放）时画面不会变，就不重画。
+        """
         source = self.get_source_viewport()
         if source is not self:
-            source.render_world()
+            source.render_world(only_if_changed)
             return
         if self.frozen:
             return
         if self.camera is None:
             raise RuntimeError("The Viewport has not been added to a Scene")
-        self.camera.stroke_scale = self.get_stroke_compensation() if self.match_parent_stroke else 1.0
+        stroke_scale = self.get_stroke_compensation() if self.match_parent_stroke else 1.0
+        if only_if_changed and stroke_scale == getattr(self.camera, "stroke_scale", None) and not self.has_world_updaters():
+            return
+        self.camera.stroke_scale = stroke_scale
         self.camera.capture(*self.mobjects)
         if self.use_mipmaps:
             self.texture.build_mipmaps()

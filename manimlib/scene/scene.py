@@ -239,7 +239,8 @@ class Scene(object):
         self.update_frame(force_draw=True)
         self.get_image().show()
 
-    def update_frame(self, dt: float = 0, force_draw: bool = False) -> None:
+    def update_frame(self, dt: float = 0, force_draw: bool = False, event_only: bool = False) -> None:
+        """event_only：这一帧只是交互模式下的鼠标、键盘事件触发的，没有 updater 的 viewport 不用重画。"""
         if self.window and dt == 0 and not force_draw and not self.window.has_undrawn_event():
             # 交互模式下空闲：时间没走、窗口也没有新事件，画面不会变，
             # 就不跑 updater、不渲染，只处理窗口事件
@@ -256,7 +257,7 @@ class Scene(object):
         if self.is_window_closing():
             raise EndScene()
 
-        self.render_viewports()
+        self.render_viewports(only_if_changed=event_only)
         self.camera.capture(*self.render_groups)
 
         if self.window and not self.skip_animations:
@@ -418,9 +419,9 @@ class Scene(object):
             self._activate_viewport(viewport)
         self.viewports = sources
 
-    def render_viewports(self) -> None:
+    def render_viewports(self, only_if_changed: bool = False) -> None:
         for viewport in self.viewports:
-            viewport.render_world()
+            viewport.render_world(only_if_changed=only_if_changed)
 
     def add_mobjects_among(self, values: Iterable):
         """
