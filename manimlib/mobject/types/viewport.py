@@ -283,7 +283,8 @@ class Viewport(Mobject):
     def render_world(self, only_if_changed: bool = False) -> None:
         """
         only_if_changed：交互模式下只由鼠标、键盘事件触发的帧，时间没走，
-        世界里没有 updater、线宽补偿也没变（主画面没缩放）时画面不会变，就不重画。
+        世界里没有 updater、自己的镜头没动（鼠标在 viewport 里缩放、拖动、按 d 转视角改的是它）、
+        线宽补偿也没变（主画面没缩放）时画面不会变，就不重画。
         """
         source = self.get_source_viewport()
         if source is not self:
@@ -294,12 +295,29 @@ class Viewport(Mobject):
         if self.camera is None:
             raise RuntimeError("The Viewport has not been added to a Scene")
         stroke_scale = self.get_stroke_compensation() if self.match_parent_stroke else 1.0
-        if only_if_changed and stroke_scale == getattr(self.camera, "stroke_scale", None) and not self.has_world_updaters():
+        frame_state = self.get_frame_state()
+        last_frame_state = getattr(self, "rendered_frame_state", None)
+        if (
+            only_if_changed
+            and stroke_scale == getattr(self.camera, "stroke_scale", None)
+            and last_frame_state is not None
+            and all(np.array_equal(a, b) for a, b in zip(frame_state, last_frame_state))
+            and not self.has_world_updaters()
+        ):
             return
         self.camera.stroke_scale = stroke_scale
+        self.rendered_frame_state = frame_state
         self.camera.capture(*self.mobjects)
         if self.use_mipmaps:
             self.texture.build_mipmaps()
+
+    def get_frame_state(self) -> tuple:
+        """这个世界的镜头状态：位置和大小、朝向、视角，用来判断上次渲染后镜头动没动。"""
+        return (
+            self.frame.get_points().copy(),
+            self.frame.get_orientation().as_quat(),
+            self.frame.get_field_of_view(),
+        )
 
     def update_world(self, dt: float = 0) -> None:
         source = self.get_source_viewport()
