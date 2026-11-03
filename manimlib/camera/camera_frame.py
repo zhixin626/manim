@@ -140,8 +140,31 @@ class CameraFrame(Mobject):
         return np.linalg.inv(self.get_view_matrix())
 
     @Mobject.affects_data
-    def interpolate(self, *args, **kwargs):
-        super().interpolate(*args, **kwargs)
+    def interpolate(self, mobject1, mobject2, alpha, *args, **kwargs):
+        super().interpolate(mobject1, mobject2, alpha, *args, **kwargs)
+        # 缩放按倍数插值：人看缩放看的是放大倍数，镜头高度线性变化时倍数越变越快，
+        # 推近时像 rush_into、拉远时像 rush_from。改成高度按几何级数变化，
+        # 中心绕起止两个画面里相对位置不变的那个点同步缩放，平移和缩放才匀称
+        if not (isinstance(mobject1, CameraFrame) and isinstance(mobject2, CameraFrame)):
+            return self
+        h1, h2 = mobject1.get_height(), mobject2.get_height()
+        w1, w2 = mobject1.get_width(), mobject2.get_width()
+        if min(h1, h2, w1, w2) <= 0 or abs(math.log(h2 / h1)) < 1e-3:
+            return self  # 基本没缩放：保持线性插值
+        ratio = (h2 / h1)**alpha
+        c1, c2 = mobject1.get_center(), mobject2.get_center()
+        fixed_point = (c2 * h1 - c1 * h2) / (h1 - h2)
+        center = fixed_point + (c1 - fixed_point) * ratio
+        height = h1 * ratio
+        width = w1 * (w2 / w1)**alpha
+        self.set_points(np.array([
+            center,
+            center + 0.5 * width * LEFT,
+            center + 0.5 * width * RIGHT,
+            center + 0.5 * height * DOWN,
+            center + 0.5 * height * UP,
+        ]))
+        return self
 
     @Mobject.affects_data
     def rotate(self, angle: float, axis: np.ndarray = OUT, **kwargs):
