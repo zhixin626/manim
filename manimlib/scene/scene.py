@@ -349,15 +349,32 @@ class Scene(object):
         return wrapper
 
     @staticmethod
-    def _split_mixed_owner_groups(mobjects) -> list[Mobject]:
-        """把 MixedOwnerGroup 拆成成员，让每个成员交给自己的 owner。"""
+    def _split_mixed_owner_groups(mobjects, skip_displayed: bool = False, inside_mixed: bool = False) -> list[Mobject]:
+        """
+        把 MixedOwnerGroup 拆成成员，让每个成员交给自己的 owner。
+        skip_displayed：添加时，拆出来的成员如果已经是别的显示中物体的子物体，就不再单独添加。
+        否则 add 会先把它从父物体里移走，父物体被换成剩下的子物体，自己的点就丢了
+        （比如 AnimationGroup 里动 NumberLine 的一个数字，数轴的线会消失）。
+        """
         result = []
         for mobject in mobjects:
             if mobject.unifies_render_owner:
-                result.append(mobject)
+                if not (skip_displayed and inside_mixed and Scene._is_displayed_submobject(mobject)):
+                    result.append(mobject)
             else:
-                result.extend(Scene._split_mixed_owner_groups(mobject.submobjects))
+                result.extend(Scene._split_mixed_owner_groups(mobject.submobjects, skip_displayed, True))
         return result
+
+    @staticmethod
+    def _is_displayed_submobject(mobject: Mobject) -> bool:
+        """mobject 是不是它的 owner 正在显示的某个物体的子物体（自己不是顶层）。"""
+        owner = mobject.get_render_owner()
+        if owner is None:
+            return False
+        return any(
+            top is not mobject and mobject in top.get_family()
+            for top in owner.mobjects
+        )
 
     def own(self, *mobjects: Mobject) -> Self:
         for mobject in mobjects:
@@ -375,7 +392,7 @@ class Scene(object):
         Mobjects will be displayed, from background to
         foreground in the order with which they are added.
         """
-        new_mobjects = self._split_mixed_owner_groups(new_mobjects)
+        new_mobjects = self._split_mixed_owner_groups(new_mobjects, skip_displayed=True)
         self.remove(*new_mobjects)
         for mobject in new_mobjects:
             owner = mobject.get_render_owner()
