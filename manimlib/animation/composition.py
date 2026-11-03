@@ -43,6 +43,8 @@ class AnimationGroup(Animation):
         self.lag_ratio = lag_ratio
         mobs = remove_list_redundancies([a.mobject for a in self.animations])
         owners = {mob.get_render_owner() for mob in mobs}
+        # 没传 group 时，下面打包出的组只是为了一起处理，不是要显示的物体，见 Scene.get_mobjects_to_display
+        self.packs_mobjects = group is None
         if group is not None:
             self.group = group
         elif len(owners) > 1 and owners != {None}:

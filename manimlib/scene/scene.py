@@ -685,13 +685,26 @@ class Scene(object):
         for animation in animations:
             animation.begin()
             # Anything animated that's not already in the
-            # scene gets added to the scene.  Note, for
-            # animated mobjects that are in the family of
-            # those on screen, this can result in a restructuring
-            # of the scene.mobjects list, which is usually desired.
-            if animation.mobject not in all_mobjects:
-                self.add(animation.mobject)
-                all_mobjects = all_mobjects.union(animation.mobject.get_family())
+            # scene gets added to the scene.
+            for mobject in self.get_mobjects_to_display(animation):
+                if mobject not in all_mobjects:
+                    self.add(mobject)
+                    all_mobjects = all_mobjects.union(mobject.get_family())
+
+    @staticmethod
+    def get_mobjects_to_display(animation: Animation) -> list[Mobject]:
+        """
+        动画开始时要加进场景的物体。AnimationGroup 自己打包的组不加，展开成各个子动画的物体：
+        加这个组会先把组里已在显示的子物体移走，父物体被换成剩下的子物体、自己的点丢失
+        （比如动 NumberLine 的一个数字时，数轴的线消失）。
+        """
+        if getattr(animation, "packs_mobjects", False):
+            return [
+                mobject
+                for sub_animation in animation.animations
+                for mobject in Scene.get_mobjects_to_display(sub_animation)
+            ]
+        return [animation.mobject]
 
     def progress_through_animations(self, animations: Iterable[Animation]) -> None:
         last_t = 0
