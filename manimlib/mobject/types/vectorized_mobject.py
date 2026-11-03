@@ -932,8 +932,14 @@ class VMobject(Mobject):
         if area > 0:
             normal = area_vect / area
         else:
+            # 面积为 0（比如一段直线）：用前两段非零的位移算。截出来的子曲线开头常有控制点和端点重合，
+            # 直接用 p[1]-p[0] 是零向量，会退化成 DOWN，描边就朝错的方向展开（竖直的虚线段画成斜的）
             p = self.get_points()
-            normal = get_unit_normal(p[1] - p[0], p[2] - p[1])
+            diffs = [v for v in np.diff(p, axis=0) if get_norm(v) > self.tolerance_for_point_equality]
+            if not diffs:
+                normal = OUT
+            else:
+                normal = get_unit_normal(diffs[0], diffs[min(1, len(diffs) - 1)])
         self.data["base_normal"][1::2] = normal
         self.needs_new_unit_normal = False
         return normal
@@ -1208,6 +1214,13 @@ class VMobject(Mobject):
             else:
                 v_in[start] = v_out[start]
                 v_out[end] = v_in[end]
+
+        # 长度为 0 的曲线（截取子曲线时首尾补的重合点）没有方向，借用另一侧的方向，
+        # 否则会被当成朝右，和相邻曲线形成假拐角（竖直的虚线段两端被斜着切）
+        in_zero = (np.abs(v_in) < 1e-12).all(1)
+        v_in[in_zero] = v_out[in_zero]
+        out_zero = (np.abs(v_out) < 1e-12).all(1)
+        v_out[out_zero] = v_in[out_zero]
 
         # Find the angles between vectors into each vertex, and out of it
         angles_in = np.arctan2(v_in[:, 1], v_in[:, 0])
