@@ -1978,7 +1978,8 @@ class Mobject(object):
             if key not in mobject1.uniforms or key not in mobject2.uniforms:
                 continue
             self.uniforms[key] = (1 - alpha) * mobject1.uniforms[key] + alpha * mobject2.uniforms[key]
-        self.bounding_box[:] = path_func(mobject1.bounding_box, mobject2.bounding_box, alpha)
+        # 用 get_bounding_box：目标常是 copy() 后又变换过的物体，缓存的 bounding_box 可能还没重算
+        self.bounding_box[:] = path_func(mobject1.get_bounding_box(), mobject2.get_bounding_box(), alpha)
         return self
 
     def pointwise_become_partial(self, mobject, a, b) -> Self:
