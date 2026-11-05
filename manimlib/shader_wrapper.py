@@ -115,9 +115,16 @@ class ShaderWrapper(object):
         return self.id
 
     def refresh_id(self) -> None:
+        # uniforms 先统一成四舍五入后的 float 再转字符串：插值过的物体 uniform 会从 int 变成 float
+        # （1 和 1.0 转成字符串不同），数值一样的物体就被分进不同批次，批次顺序一变，
+        # 本该画在后面的描边（比如同组里在填充之前的胳膊）就被后一批的填充盖住了
+        uniforms = {
+            key: (np.round(np.asarray(value, dtype=float), 6) + 0.0).tolist()  # + 0.0 把 -0.0 变成 0.0
+            for key, value in self.mobject_uniforms.items()
+        }
         self.id = hash("".join(map(str, [
             "".join(map(str, self.program_code.values())),
-            self.mobject_uniforms,
+            uniforms,
             self.depth_test,
             self.render_primitive,
             self.texture_paths,
