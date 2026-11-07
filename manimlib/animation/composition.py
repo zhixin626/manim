@@ -184,10 +184,18 @@ class Succession(AnimationGroup):
         self.active_animation = self.animations[0]
         self.active_animation.begin()
 
+    @staticmethod
+    def _remover_mobjects(animation: Animation) -> list[Mobject]:
+        # 子动画本身是组时，里面的 remover 也要算（比如组里的闪光：组不是 remover，闪光是）
+        if animation.is_remover():
+            return [animation.mobject]
+        if isinstance(animation, AnimationGroup):
+            return [mob for anim in animation.animations for mob in Succession._remover_mobjects(anim)]
+        return []
+
     def _finish_active(self) -> None:
         self.active_animation.finish()
-        if self.active_animation.is_remover():
-            mob = self.active_animation.mobject
+        for mob in self._remover_mobjects(self.active_animation):
             self.finished_removers.append((mob, mob.copy()))
             mob.set_opacity(0)
 
