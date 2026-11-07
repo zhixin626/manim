@@ -99,17 +99,34 @@ class CameraFrame(Mobject):
     def get_gamma(self):
         return self.get_euler_angles()[2]
 
-    def fit_to(self, mobject: Mobject, buff: float = 0.0) -> Self:
+    def fit_to(self, mobject: Mobject, fill: float = 0.9, align: Vect3 = ORIGIN) -> Self:
         """
-        镜头刚好框住 mobject（例如推进一个 Viewport 让它占满屏幕）。
-        buff 和 next_to、SurroundingRectangle 一样是绝对距离：mobject 四周至少各留 buff。
-        可以和 .animate 一起用：frame.animate.fit_to(viewport)。
+        镜头框住 mobject，只描述结束时的画面：
+            fill   物体在更紧的那个方向上占画面的比例，1 是贴边。用比例不用绝对距离（buff）：
+                   物体大小、包围盒形状各不相同，同样的 buff 有时几乎看不出、有时一大片空白
+            align  物体在画面里靠哪边，写法和 next_to 的 aligned_edge 一样：ORIGIN 居中，
+                   DL 靠左下，LEFT 靠左、上下居中……靠边时离那条边的距离是 (1 - fill) / 2 个
+                   更紧方向的画面长度，也就是居中时那个方向两边各剩的那一截；多出来的空间放在反方向
+        可以和 .animate 一起用：frame.animate.fit_to(box, fill=0.9, align=DL)。
+        动画时绕起止两个画面里相对位置相同的那一点推拉（见 interpolate），不用另外指定不动点。
         """
         aspect = self.get_width() / self.get_height()
-        height = mobject.get_height() + 2 * buff
-        width = mobject.get_width() + 2 * buff
-        self.set_height(max(height, width / aspect))
-        self.move_to(mobject)
+        mob_width, mob_height = mobject.get_width(), mobject.get_height()
+        height = max(mob_height, mob_width / aspect) / fill
+        width = height * aspect
+        if mob_height >= mob_width / aspect:  # 上下更紧
+            margin = (height - mob_height) / 2
+        else:
+            margin = (width - mob_width) / 2
+        self.set_height(height)
+
+        center = mobject.get_center().copy()
+        for dim, size in ((0, width), (1, height)):
+            if align[dim] < 0:  # 物体靠这一维的负方向：物体的边离画面的边 margin
+                center[dim] = mobject.get_bounding_box_point(-np.eye(3)[dim])[dim] - margin + size / 2
+            elif align[dim] > 0:
+                center[dim] = mobject.get_bounding_box_point(np.eye(3)[dim])[dim] + margin - size / 2
+        self.move_to(center)
         return self
 
     def get_scale(self):
