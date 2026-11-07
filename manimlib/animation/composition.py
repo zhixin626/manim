@@ -11,6 +11,7 @@ from manimlib.utils.bezier import integer_interpolate
 from manimlib.utils.bezier import interpolate
 from manimlib.utils.iterables import remove_list_redundancies
 from manimlib.utils.simple_functions import clip
+from manimlib.utils.rate_functions import linear
 
 from typing import TYPE_CHECKING, Union, Iterable
 AnimationType = Union[Animation, _AnimationBuilder]
@@ -136,35 +137,94 @@ class AnimationGroup(Animation):
 
 
 class Succession(AnimationGroup):
+    """
+    子动画一个接一个播放。
+    - 每个子动画占它自己的 run_time（原来是把总时长平均分给每个子动画，run_time 不起作用）
+    - rate_func 作用在整个过程上，默认 linear；子动画都用 linear、Succession 用 smooth，
+      就是只在开头和结尾减速，段和段之间不停顿
+    - 还没轮到的子动画，它第一次出现的物体先藏起来，轮到它 begin 时恢复原样
+      （Scene 一开始就把所有子动画的物体都加进画面，不藏的话会提前显示出来，比如闪光的线、要长出来的点）
+    - 播完的 remover 子动画，它的物体马上藏起来（remover 要等整个 play 结束才移出场景，
+      不藏的话会停在 finish 恢复出的样子，比如闪光结束后整根线又亮着）；移出场景时再恢复原样
+    """
+
     def __init__(
         self,
         *animations: Animation,
         lag_ratio: float = 1.0,
+        rate_func: Callable[[float], float] = linear,
         **kwargs
     ):
-        super().__init__(*animations, lag_ratio=lag_ratio, **kwargs)
+        super().__init__(*animations, lag_ratio=lag_ratio, rate_func=rate_func, **kwargs)
+
+    @staticmethod
+    def _top_mobjects(animation: Animation) -> list[Mobject]:
+        if isinstance(animation, AnimationGroup):
+            return [mob for anim in animation.animations for mob in Succession._top_mobjects(anim)]
+        return [animation.mobject]
 
     def begin(self) -> None:
         assert len(self.animations) > 0
+        # 每个子动画里第一次出现的物体：前面的子动画没用到过的才算
+        seen = set()
+        self.hidden_states = []
+        for index, anim in enumerate(self.animations):
+            states = []
+            for mob in self._top_mobjects(anim):
+                ids = {id(sm) for sm in mob.get_family()}
+                if index > 0 and not (ids & seen):
+                    states.append((mob, mob.copy()))
+                seen |= ids
+            self.hidden_states.append(states)
+        for states in self.hidden_states[1:]:
+            for mob, _ in states:
+                mob.set_opacity(0)
+        self.finished_removers = []
+        self.active_index = 0
         self.active_animation = self.animations[0]
         self.active_animation.begin()
 
-    def finish(self) -> None:
+    def _finish_active(self) -> None:
         self.active_animation.finish()
+        if self.active_animation.is_remover():
+            mob = self.active_animation.mobject
+            self.finished_removers.append((mob, mob.copy()))
+            mob.set_opacity(0)
+
+    def _advance_to(self, index: int) -> None:
+        # 一帧里可能跨过好几个子动画（很短的子动画、跳帧），中间的也要依次开始、结束，状态才对
+        while self.active_index < index:
+            self._finish_active()
+            self.active_index += 1
+            for mob, state in self.hidden_states[self.active_index]:
+                mob.become(state)
+            self.active_animation = self.animations[self.active_index]
+            self.active_animation.begin()
+
+    def finish(self) -> None:
+        self._advance_to(len(self.animations) - 1)
+        self.active_animation.finish()
+
+    def clean_up_from_scene(self, scene: Scene) -> None:
+        for mob, state in self.finished_removers:
+            mob.become(state)  # 已经要移出场景了，恢复原样，以后再用这个物体时不是透明的
+        super().clean_up_from_scene(scene)
 
     def update_mobjects(self, dt: float) -> None:
         self.active_animation.update_mobjects(dt)
 
     def interpolate(self, alpha: float) -> None:
-        index, subalpha = integer_interpolate(
-            0, len(self.animations), alpha
-        )
-        animation = self.animations[index]
-        if animation is not self.active_animation:
-            self.active_animation.finish()
-            animation.begin()
-            self.active_animation = animation
-        animation.interpolate(subalpha)
+        time = self.rate_func(alpha) * self.max_end_time
+        index = len(self.anims_with_timings) - 1
+        for i, (_, start_time, end_time) in enumerate(self.anims_with_timings):
+            if time < end_time:
+                index = i
+                break
+        self._advance_to(max(index, self.active_index))
+        _, start_time, end_time = self.anims_with_timings[self.active_index]
+        duration = end_time - start_time
+        sub_alpha = 1 if duration == 0 else clip((time - start_time) / duration, 0, 1)
+        self.active_animation.interpolate(sub_alpha)
 
 
 class LaggedStart(AnimationGroup):
