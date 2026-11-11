@@ -75,6 +75,10 @@ BOLD: str = "BOLD"
 
 DEFAULT_STROKE_WIDTH: float = manim_config.vmobject.default_stroke_width
 
+# 强调动画（FlashAround、Flash 等）临时画出来的框、线默认放在最上层：
+# 它们存在就是为了被看见，播完就移除，不会留下长期的层级影响；要压在别的东西下面时显式传 z_index
+INDICATION_Z_INDEX: int = 1000
+
 # Colors
 BLUE_E: ManimColor = manim_config.colors.blue_e
 BLUE_D: ManimColor = manim_config.colors.blue_d

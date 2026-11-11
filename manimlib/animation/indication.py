@@ -14,6 +14,7 @@ from manimlib.animation.transform import Transform
 from manimlib.constants import FRAME_X_RADIUS, FRAME_Y_RADIUS
 from manimlib.constants import ORIGIN, RIGHT, UP
 from manimlib.constants import SMALL_BUFF
+from manimlib.constants import INDICATION_Z_INDEX
 from manimlib.constants import DEG
 from manimlib.constants import TAU
 from manimlib.constants import GREY, YELLOW
@@ -102,9 +103,11 @@ class Flash(AnimationGroup):
         flash_radius: float = 0.3,
         line_stroke_width: float = 3.0,
         run_time: float = 1.0,
+        z_index: int = INDICATION_Z_INDEX,
         **kwargs
     ):
         self.point = point
+        self.z_index = z_index
         self.color = color
         self.line_length = line_length
         self.num_lines = num_lines
@@ -131,6 +134,7 @@ class Flash(AnimationGroup):
             color=self.color,
             width=self.line_stroke_width
         )
+        lines.set_z_index(self.z_index)
         lines.add_updater(lambda l: l.move_to(self.point))
         if isinstance(self.point, Mobject):
             lines.match_render_owner(self.point)
@@ -152,10 +156,12 @@ class CircleIndicate(Transform):
         stroke_color: ManimColor = YELLOW,
         stroke_width: float = 3.0,
         remover: bool = True,
+        z_index: int = INDICATION_Z_INDEX,
         **kwargs
     ):
         circle = Circle(stroke_color=stroke_color, stroke_width=stroke_width)
         circle.surround(mobject)
+        circle.set_z_index(z_index)  # 要放在 copy 之前，pre_circle 也带上
         circle.match_render_owner(mobject)          # 新增,要放在 copy 之前
         pre_circle = circle.copy().set_stroke(width=0) # copy 会带上刚设的 owner
         pre_circle.scale(1 / scale_factor)
@@ -279,14 +285,16 @@ class FlashAround(VShowPassingFlash):
         color: ManimColor = YELLOW,
         buff: float = SMALL_BUFF,
         n_inserted_curves: int = 100,
+        z_index: int = INDICATION_Z_INDEX,
         **kwargs
     ):
         path = self.get_path(mobject, buff)
         path.match_render_owner(mobject)           # 新增
         if mobject.is_fixed_in_frame():
             path.fix_in_frame()
-        # Draw at the same depth as the target, e.g. above a dimming mask
-        path.set_z_index(mobject.z_index)
+        # 不读 mobject.z_index：选子串得到的 tex["..."] 是新建的组，组本身的 z_index 是 0，
+        # 成员的 z_index 才是真正设过的，读组的值闪光框会被压到遮罩下面
+        path.set_z_index(z_index)
         path.insert_n_curves(n_inserted_curves)
         path.set_points(path.get_points_without_null_curves())
         path.set_stroke(color, stroke_width)
@@ -325,6 +333,7 @@ class AnimationOnSurroundingRectangle(AnimationGroup):
         stroke_width: float = 2.0,
         stroke_color: ManimColor = YELLOW,
         buff: float = SMALL_BUFF,
+        z_index: int = INDICATION_Z_INDEX,
         **kwargs
     ):
         rect = SurroundingRectangle(
@@ -334,6 +343,7 @@ class AnimationOnSurroundingRectangle(AnimationGroup):
             buff=buff,
         )
         rect.match_render_owner(mobject)          # 新增
+        rect.set_z_index(z_index)
         rect.add_updater(lambda r: r.move_to(mobject))
         super().__init__(self.RectAnimationType(rect, **kwargs))
 
