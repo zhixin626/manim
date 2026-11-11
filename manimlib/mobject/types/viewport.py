@@ -407,6 +407,8 @@ class Viewport(Mobject):
             return self
         self.own(*mobjects)
         self.mobjects.extend(mobjects)
+        # 和 Scene.add 一样按 z_index 排；sort 是稳定的，z_index 相同的保持加入顺序
+        self.mobjects.sort(key=lambda m: m.z_index)
         return self
 
     def remove(self, *mobjects: Mobject) -> Viewport:
