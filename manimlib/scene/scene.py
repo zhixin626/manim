@@ -816,6 +816,16 @@ class Scene(object):
     def restore_state(self, scene_state: SceneState):
         scene_state.restore_scene(self)
 
+    def rewind(self, scene_state: SceneState) -> None:
+        """
+        在场景里直接回到之前用 get_state() 存下的画面（硬切）。
+        和 restore_state 的区别：不把 time、num_plays 倒回去，
+        否则正式渲染时音效时间点、updater 的 dt 和 -n 的动画计数都会乱。
+        """
+        time, num_plays = self.time, self.num_plays
+        self.restore_state(scene_state)
+        self.time, self.num_plays = time, num_plays
+
     def save_state(self) -> None:
         state = self.get_state()
         if self.undo_stack and state.mobjects_match(self.undo_stack[-1]):
