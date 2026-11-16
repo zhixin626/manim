@@ -28,15 +28,25 @@ class TransformMatchingParts(AnimationGroup):
         mismatch_animation: type = Transform,
         fade_in_animation: type | None = None,
         fade_out_animation: type | None = None,
+        fade_in_kwargs: dict = dict(),
+        fade_out_kwargs: dict = dict(),
         run_time: float = 2,
         lag_ratio: float = 0,
         **kwargs,
     ):
         """
-        Pieces of the target with no match in the source fade in from the
-        source's center by default; pass fade_in_animation (e.g. FadeIn) to
-        have them appear in place instead. fade_out_animation does the same
-        for unmatched pieces of the source.
+        matched_pairs: extra (source_part, target_part) pairs to transform
+            into each other, checked before automatic shape matching.
+        match_animation: used for pairs whose shapes are identical.
+        mismatch_animation: used for pairs from matched_pairs whose shapes differ.
+        fade_in_animation / fade_out_animation: used for unmatched pieces.
+            By default, unmatched target pieces fade in from the source's
+            center and unmatched source pieces fade out toward the target's
+            center; pass e.g. FadeIn / FadeOut to have them fade in place.
+        fade_in_kwargs / fade_out_kwargs: extra kwargs only for those fades,
+            overriding the shared **kwargs (e.g. dict(shift=UP)).
+        run_time, lag_ratio: for the whole group.
+        **kwargs: passed to every sub-animation (e.g. path_arc, rate_func).
         """
         self.source = source
         self.target = target
@@ -60,25 +70,27 @@ class TransformMatchingParts(AnimationGroup):
             self.add_transform(*pair)
 
         # Finally, account for mismatches
+        fade_out_config = {**self.anim_config, **fade_out_kwargs}
+        fade_in_config = {**self.anim_config, **fade_in_kwargs}
         for source_piece in self.source_pieces:
             if any([source_piece in anim.mobject.get_family() for anim in self.anims]):
                 continue
             if fade_out_animation is not None:
-                self.anims.append(fade_out_animation(source_piece, **self.anim_config))
+                self.anims.append(fade_out_animation(source_piece, **fade_out_config))
             else:
                 self.anims.append(FadeOutToPoint(
                     source_piece, target.get_center(),
-                    **self.anim_config
+                    **fade_out_config
                 ))
         for target_piece in self.target_pieces:
             if any([target_piece in anim.mobject.get_family() for anim in self.anims]):
                 continue
             if fade_in_animation is not None:
-                self.anims.append(fade_in_animation(target_piece, **self.anim_config))
+                self.anims.append(fade_in_animation(target_piece, **fade_in_config))
             else:
                 self.anims.append(FadeInFromPoint(
                     target_piece, source.get_center(),
-                    **self.anim_config
+                    **fade_in_config
                 ))
 
         super().__init__(
