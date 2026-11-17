@@ -11,7 +11,7 @@ from manimlib.mobject.geometry import Rectangle
 from manimlib.shader_wrapper import ShaderWrapper
 from manimlib.utils.family_ops import extract_mobject_family_members
 from manimlib.utils.family_ops import recursive_mobject_remove
-from manimlib.utils.iterables import listify, resize_with_interpolation
+from manimlib.utils.iterables import batch_by_property, listify, resize_with_interpolation
 
 from typing import TYPE_CHECKING
 
@@ -307,9 +307,27 @@ class Viewport(Mobject):
             return
         self.camera.stroke_scale = stroke_scale
         self.rendered_frame_state = frame_state
-        self.camera.capture(*self.mobjects)
+        self.camera.capture(*self.get_render_groups())
         if self.use_mipmaps:
             self.texture.build_mipmaps()
+
+    def get_render_groups(self) -> list[Mobject]:
+        """
+        和 Scene.assemble_render_groups 一样，把相邻的同类物体合成一组，一次画完。
+        几十个单独的 Dot 各画一次，一帧就要几十毫秒（从组里 remove 一个子物体，组就会被拆成一个个单独的物体）。
+        只合并相邻的，前后顺序不变；物体列表变了才重新分组。
+        """
+        key = tuple(map(id, self.mobjects))
+        if key != getattr(self, "render_groups_key", None):
+            for group in getattr(self, "render_groups", []):
+                group.clear()  # 断开旧组和物体的父子关系
+            batches = batch_by_property(
+                self.mobjects,
+                lambda m: str(type(m)) + str(m.get_shader_wrapper(self.camera.ctx).get_id()) + str(m.z_index)
+            )
+            self.render_groups = [batch[0].get_group_class()(*batch) for batch, key in batches]
+            self.render_groups_key = key
+        return self.render_groups
 
     def get_frame_state(self) -> tuple:
         """这个世界的镜头状态：位置和大小、朝向、视角，用来判断上次渲染后镜头动没动。"""
