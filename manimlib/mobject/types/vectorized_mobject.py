@@ -519,7 +519,13 @@ class VMobject(Mobject):
         v2 = anchor - handle2
         angle = angle_between_vectors(v1, v2)
         if self.use_simple_quadratic_approx and angle < 45 * DEG:
-            quad_approx = [last, find_intersection(last, v1, anchor, -v2), anchor]
+            handle = find_intersection(last, v1, anchor, -v2)
+            # For a nearly straight cubic the two tangents are nearly parallel, and
+            # their intersection can land far away, leaving a stray handle that blows
+            # up the bounding box.  Fall back to the degree-reduced handle then.
+            if get_norm(handle - midpoint(last, anchor)) > get_norm(anchor - last):
+                handle = (3 * (handle1 + handle2) - (last + anchor)) / 4
+            quad_approx = [last, handle, anchor]
         else:
             quad_approx = get_quadratic_approximation_of_cubic(
                 last, handle1, handle2, anchor
