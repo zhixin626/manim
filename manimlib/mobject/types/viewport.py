@@ -377,12 +377,34 @@ class Viewport(Mobject):
     def s2p(self, point: Vect3) -> np.ndarray:
         """
         p2s 的反过程：父场景里的点 → 这个 Viewport 世界里的点。
-        假设 viewport 的镜头没有 3D 旋转（平面镜头），这时 p2s 是平面上的仿射变换。
+        屏幕上的一个点在 3D 世界里对应一整条视线，这里取视线和「过镜头中心、正对镜头的平面」的交点：
+        这张平面上没有透视缩放，平面镜头时就是世界的 z = 0 平面（和以前一样）；
+        镜头转成斜视角时也对，不会像只解 z = 0 那样，因为那张平面斜着而偏到别处。
         """
-        origin = self.p2s(ORIGIN)
-        basis = np.array([self.p2s(RIGHT) - origin, self.p2s(UP) - origin])[:, :2].T
-        x, y = np.linalg.solve(basis, (np.array(point) - origin)[:2])
-        return np.array([x, y, 0.0])
+        source = self.get_source_viewport()
+        frame = source.frame
+        scene_point = np.array(point, dtype=float)
+        if self.is_fixed_in_frame():
+            if source.parent_camera is None:
+                raise RuntimeError(
+                    "Add the Viewport to a Scene before converting fixed-frame points"
+                )
+            scene_point = source.parent_camera.frame.to_fixed_frame_point(scene_point)
+
+        # point_to_scene 最后一步的反过程：在 viewport 矩形里的位置 → 归一化的 (x, y)
+        upper_left, lower_left, upper_right = self.get_points()[:3]
+        basis = np.array([upper_right - upper_left, lower_left - upper_left])[:, :2].T
+        horizontal, vertical = np.linalg.solve(basis, (scene_point - upper_left)[:2])
+        x, y = 2 * horizontal - 1, 1 - 2 * vertical
+
+        frame_scale = frame.get_scale()
+        half_frame_shape = np.array([
+            0.5 * frame.get_width() / frame_scale,
+            0.5 * frame.get_height() / frame_scale,
+        ])
+        visible_width, visible_height = self.get_crop_factors()
+        frame_xy = np.array([x, y]) * half_frame_shape * np.array([visible_width, visible_height])
+        return frame.from_fixed_frame_point([*frame_xy, 0.0])  # 镜头坐标里 z = 0 就是那张正对镜头的平面
 
     def give_to_scene(self, *mobjects: Mobject) -> Viewport:
         """
