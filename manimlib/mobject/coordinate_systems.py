@@ -856,7 +856,7 @@ class NumberPlane(Axes):
 
         lines1 = VGroup()
         lines2 = VGroup()
-        inputs = np.arange(axis2.x_min, axis2.x_max + step, step)
+        inputs = np.arange(axis2.x_min, axis2.x_max + 0.5 * step, step)  # + step 会因为浮点误差多出一条超出范围的线
         for i, x in enumerate(inputs):
             if abs(x) < 1e-8:
                 continue
