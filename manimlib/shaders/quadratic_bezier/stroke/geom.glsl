@@ -123,6 +123,13 @@ vec3 step_to_corner(vec3 point, vec3 tangent, vec3 unit_normal, float joint_angl
 }
 
 
+float perspective_scale(vec3 point){
+    // 和 emit_gl_Position 里的 w 一样：屏幕上的大小 = 世界里的大小 / w
+    vec4 p = mix(view * vec4(point, 1.0), vec4(point, 1.0), is_fixed_in_frame);
+    return max(1.0 - p.z * frame_rescale_factors.z, 1e-3);
+}
+
+
 void emit_point_with_width(
     vec3 point,
     vec3 tangent,
@@ -141,7 +148,10 @@ void emit_point_with_width(
     // Figure out the step from the point to the corners of the
     // triangle strip around the polyline
     vec3 step = step_to_corner(point, tangent, unit_normal, joint_angle, inside_curve, draw_flat);
-    float aaw = max(anti_alias_width * pixel_size, 1e-8);
+    // pixel_size 是焦平面上一个像素有多大；离镜头更远（更近）的点投影后会缩小（放大），
+    // 抗锯齿宽度要乘上这个点的透视缩放，才能在屏幕上始终是 anti_alias_width 个像素。
+    // 否则镜头拉近时，远处的线抗锯齿宽度不到一个像素，会断成一段一段的
+    float aaw = max(anti_alias_width * pixel_size * perspective_scale(point), 1e-8);
 
     // Emit two corners
     // The frag shader will receive a value from -1 to 1,
