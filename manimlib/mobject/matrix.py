@@ -34,12 +34,13 @@ class Matrix(VMobject):
         element_alignment_corner: Vect3 = DOWN,
         ellipses_row: Optional[int] = None,
         ellipses_col: Optional[int] = None,
+        **kwargs,
     ):
         """
         Matrix can either include numbers, tex_strings,
         or mobjects
         """
-        super().__init__()
+        super().__init__(**kwargs)
         self.raw_matrix = matrix
 
         self.mob_matrix = self.create_mobject_matrix(
