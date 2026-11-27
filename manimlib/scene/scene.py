@@ -1227,18 +1227,24 @@ class Scene(object):
 
 
 def _extra_attributes_match(mobject: Mobject, mobject_copy: Mobject) -> bool:
-    """looks_identical 只比较点数据；快照沿用旧副本前，还要确认 z_index、stroke_behind 也没变。"""
+    """looks_identical 只比较点数据；快照沿用旧副本前，还要确认 z_index、stroke_behind、font_size 也没变。"""
     return all(
         sm.z_index == sm_copy.z_index
         and getattr(sm, "stroke_behind", None) == getattr(sm_copy, "stroke_behind", None)
+        and getattr(sm, "font_size", None) == getattr(sm_copy, "font_size", None)
         for sm, sm_copy in zip(mobject.get_family(), mobject_copy.get_family())
     )
 
 
 def _restore_extra_attributes(mobject: Mobject, mobject_copy: Mobject) -> None:
-    """become 只拷贝数据；回溯时把 z_index、stroke_behind 也恢复成快照里的值。"""
+    """
+    become 只拷贝数据；回溯时把 z_index、stroke_behind、font_size 也恢复成快照里的值。
+    font_size：DecimalNumber 按它画 set_value 后的新数字，不恢复的话，回溯前被缩小过的数字下一次更新会变小
+    """
     for sm, sm_copy in zip(mobject.get_family(), mobject_copy.get_family()):
         sm.z_index = sm_copy.z_index
+        if hasattr(sm_copy, "font_size"):
+            sm.font_size = sm_copy.font_size
         behind = getattr(sm_copy, "stroke_behind", None)
         if behind is not None and sm.stroke_behind != behind:
             sm.stroke_behind = behind
