@@ -46,6 +46,9 @@ class CameraFrame(Mobject):
         self.id4x4 = np.identity(4)
         self.camera_location = OUT  # This will be updated by set_points
         self.euler_axes = euler_axes
+        # 交互时按住 d 拖动用哪种欧拉角约定转镜头（None 就跟 euler_axes 一样）。只管拖动的手感：
+        # euler_axes 不变，reorient 和复制出来的 reorient 都还按 euler_axes 解释，代码不受影响
+        self.drag_euler_axes = None
 
         self.set_points(np.array([ORIGIN, LEFT, RIGHT, DOWN, UP]))
         self.set_width(frame_shape[0], stretch=True)
@@ -73,20 +76,29 @@ class CameraFrame(Mobject):
         self.set_orientation(self.default_orientation)
         return self
 
-    def get_euler_angles(self) -> np.ndarray:
+    def get_euler_angles(self, euler_axes: str | None = None) -> np.ndarray:
+        """(theta, phi, gamma)；euler_axes 不给就按这个镜头自己的约定"""
+        euler_axes = euler_axes or self.euler_axes
         orientation = self.get_orientation()
         if np.isclose(orientation.as_quat(), [0, 0, 0, 1]).all():
             return np.zeros(3)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', UserWarning)  # Ignore UserWarnings
-            angles = orientation.as_euler(self.euler_axes)[::-1]
-        # Handle Gimble lock case
-        if self.euler_axes == "zxz":
+            angles = orientation.as_euler(euler_axes)[::-1]
+        # Handle Gimble lock case：theta、gamma 绕的是同一根轴，只有和（或差）有意义，都算到 theta 上
+        if euler_axes == "zxz":
             if np.isclose(angles[1], 0, atol=1e-2):
                 angles[0] = angles[0] + angles[2]
                 angles[2] = 0
             if np.isclose(angles[1], PI, atol=1e-2):
                 angles[0] = angles[0] - angles[2]
+                angles[2] = 0
+        elif euler_axes == "zxy":
+            if np.isclose(angles[1], PI / 2, atol=1e-2):
+                angles[0] = angles[0] - angles[2]
+                angles[2] = 0
+            if np.isclose(angles[1], -PI / 2, atol=1e-2):
+                angles[0] = angles[0] + angles[2]
                 angles[2] = 0
         return angles
 
@@ -212,23 +224,34 @@ class CameraFrame(Mobject):
         dtheta: float = 0,
         dphi: float = 0,
         dgamma: float = 0,
-        units: float = RADIANS
+        units: float = RADIANS,
+        euler_axes: str | None = None,
     ):
-        angles = self.get_euler_angles()
+        """euler_axes 不给就按这个镜头自己的约定；给了就按它增减，镜头的 euler_axes 不变"""
+        euler_axes = euler_axes or self.euler_axes
+        angles = self.get_euler_angles(euler_axes)
         new_angles = angles + np.array([dtheta, dphi, dgamma]) * units
 
         # Limit range for phi
-        if self.euler_axes == "zxz":
+        if euler_axes == "zxz":
             new_angles[1] = clip(new_angles[1], 0, PI)
-        elif self.euler_axes == "zxy":
+        elif euler_axes == "zxy":
             new_angles[1] = clip(new_angles[1], -PI / 2, PI / 2)
 
-        new_rot = Rotation.from_euler(self.euler_axes, new_angles[::-1])
+        new_rot = Rotation.from_euler(euler_axes, new_angles[::-1])
         self.set_orientation(new_rot)
         return self
 
     def set_euler_axes(self, seq: str):
         self.euler_axes = seq
+
+    def get_drag_euler_axes(self) -> str:
+        return self.drag_euler_axes or self.euler_axes
+
+    def toggle_drag_floor_plane(self) -> str:
+        """拖动时的地面在 xy（z 朝上，zxz）和 xz（y 朝上，zxy）之间切换，返回切换后的地面"""
+        self.drag_euler_axes = "zxy" if self.get_drag_euler_axes() == "zxz" else "zxz"
+        return "xz" if self.drag_euler_axes == "zxy" else "xy"
 
     def reorient(
         self,

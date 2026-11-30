@@ -1081,8 +1081,11 @@ class Scene(object):
                 viewport,
             )
             ff_d_point *= self.pan_sensitivity
-            frame.increment_theta(-ff_d_point[0])
-            frame.increment_phi(ff_d_point[1])
+            # 按这个镜头的拖动约定转（command + f 切换地面），镜头自己的 euler_axes 不变
+            frame.increment_euler_angles(
+                dtheta=-ff_d_point[0], dphi=ff_d_point[1],
+                euler_axes=frame.get_drag_euler_axes(),
+            )
         # Handle frame movements
         elif self.window.is_key_pressed(ord(manim_config.key_bindings.pan)):
             frame.shift(-self._get_frame_pan_delta(point, d_point, viewport))

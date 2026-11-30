@@ -545,6 +545,8 @@ class InteractiveScene(Scene):
             self.toggle_selection_mode()
         elif char == "d" and (modifiers & PygletWindowKeys.MOD_SHIFT):
             self.copy_frame_positioning()
+        elif char == "f" and (modifiers & (PygletWindowKeys.MOD_COMMAND | PygletWindowKeys.MOD_CTRL)):
+            self.toggle_drag_floor_plane()
         elif char == "c" and (modifiers & PygletWindowKeys.MOD_SHIFT):
             self.copy_cursor_position()
         elif symbol in ARROW_SYMBOLS:
@@ -656,6 +658,16 @@ class InteractiveScene(Scene):
             self.choose_color(point)
         else:
             self.clear_selection()
+
+    def toggle_drag_floor_plane(self):
+        """
+        鼠标所在那个镜头（主场景或某个 Viewport）按住 d 拖动时的地面，在 xy（z 朝上）和 xz（y 朝上）之间切换。
+        只改拖动的手感，镜头的 euler_axes 不变，所以 shift + d 复制的 reorient 粘贴回代码照样对
+        """
+        frame, _ = self.get_frame_at_point(self.mouse_point.get_center())
+        plane = frame.toggle_drag_floor_plane()
+        up = "z" if plane == "xy" else "y"
+        print(f"拖动地面：{plane}（{up} 朝上）")
 
     # Copying code to recreate state
     def copy_frame_positioning(self):
