@@ -219,6 +219,7 @@ class Window(PygletWindow):
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         self.pressed_keys.difference_update({symbol})  # Modifiers?
         self.command_modified_keys.difference_update({symbol})
+        missed_releases = set()
         if (
             symbol in (
                 PygletWindowKeys.LCOMMAND,
@@ -233,12 +234,17 @@ class Window(PygletWindow):
             )
         ):
             # Cocoa may omit key-up events for keys used with Command.
+            missed_releases = self.command_modified_keys & self.pressed_keys
             self.pressed_keys.difference_update(self.command_modified_keys)
             self.command_modified_keys.clear()
         super().on_key_release(symbol, modifiers)
         if not self.scene:
             return
         self.scene.on_key_release(symbol, modifiers)
+        # 收不到的那些松开事件也补给场景：不然场景里按着 f、d、z 这类键时记下的状态（比如 key_pan_frame_target）
+        # 一直清不掉，按过 command + f 之后，在 Viewport 里按 d、f 动的还是主场景
+        for key in missed_releases:
+            self.scene.on_key_release(key, 0)
 
     @note_undrawn_event
     def on_deactivate(self) -> None:
