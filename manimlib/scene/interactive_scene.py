@@ -664,7 +664,9 @@ class InteractiveScene(Scene):
         鼠标所在那个镜头（主场景或某个 Viewport）按住 d 拖动时的地面，在 xy（z 朝上）和 xz（y 朝上）之间切换。
         只改拖动的手感，镜头的 euler_axes 不变，所以 shift + d 复制的 reorient 粘贴回代码照样对
         """
-        frame, _ = self.get_frame_at_point(self.mouse_point.get_center())
+        # 不用 get_frame_at_point：按着 command 时它一律返回主场景的镜头，而 command 正是这个快捷键的一部分
+        viewport = self.get_viewport_at_point(self.mouse_point.get_center())
+        frame = self.frame if viewport is None else viewport.get_source_viewport().frame
         plane = frame.toggle_drag_floor_plane()
         up = "z" if plane == "xy" else "y"
         print(f"拖动地面：{plane}（{up} 朝上）")
