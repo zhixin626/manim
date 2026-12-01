@@ -46,9 +46,9 @@ class CameraFrame(Mobject):
         self.id4x4 = np.identity(4)
         self.camera_location = OUT  # This will be updated by set_points
         self.euler_axes = euler_axes
-        # 交互时按住 d 拖动用哪种欧拉角约定转镜头（None 就跟 euler_axes 一样）。只管拖动的手感：
-        # euler_axes 不变，reorient 和复制出来的 reorient 都还按 euler_axes 解释，代码不受影响
-        self.drag_euler_axes = None
+        # 交互时按住 d 拖动按 turntable 转镜头：横着拖绕"朝上方向"转，竖着拖抬高、压低视角。
+        # 只管拖动的手感：euler_axes 不变，reorient 和复制出来的 reorient 都还按 euler_axes 解释
+        self.drag_up = OUT
 
         self.set_points(np.array([ORIGIN, LEFT, RIGHT, DOWN, UP]))
         self.set_width(frame_shape[0], stretch=True)
@@ -245,13 +245,35 @@ class CameraFrame(Mobject):
     def set_euler_axes(self, seq: str):
         self.euler_axes = seq
 
-    def get_drag_euler_axes(self) -> str:
-        return self.drag_euler_axes or self.euler_axes
+    def orbit(self, dtheta: float = 0, dphi: float = 0, up: Vect3 | None = None, units: float = RADIANS):
+        """
+        turntable 式转镜头（Blender 默认的视角转法），绕画面中心：
+            dtheta  绕 up 转（横着拖）
+            dphi    抬高或压低视角（竖着拖）；视线和 up 的夹角限制在 0 到 PI，不会翻过头顶
+        up 不给就用 drag_up。up 是 z 时和 increment_euler_angles(dtheta, dphi)（zxz）一样，
+        但 up 可以是任意方向，比如一张斜着的平面的法向，就绕着这张平面转
+        """
+        up = normalize(self.drag_up if up is None else up)
+        orientation = self.get_orientation()
+        to_cam = orientation.apply(OUT)
+        # 俯仰轴取和 up、视线都垂直的水平方向（镜头没有侧倾时就是镜头的右方向）；正好看着 up 时退回镜头的右方向
+        tilt_axis = np.cross(up, to_cam)
+        tilt_axis = orientation.apply(RIGHT) if np.linalg.norm(tilt_axis) < 1e-6 else normalize(tilt_axis)
+        phi = np.arccos(clip(np.dot(to_cam, up), -1, 1))
+        dphi = clip(phi + dphi * units, 1e-3, PI - 1e-3) - phi
+        rot = Rotation.from_rotvec(dtheta * units * up) * Rotation.from_rotvec(dphi * tilt_axis)
+        self.set_orientation(rot * orientation)
+        return self
+
+    def set_drag_up(self, up: Vect3) -> Self:
+        """拖动时的"朝上方向"，比如 frame.set_drag_up(plane_normal) 就绕着那张平面转"""
+        self.drag_up = normalize(np.array(up, dtype=float))
+        return self
 
     def toggle_drag_floor_plane(self) -> str:
-        """拖动时的地面在 xy（z 朝上，zxz）和 xz（y 朝上，zxy）之间切换，返回切换后的地面"""
-        self.drag_euler_axes = "zxy" if self.get_drag_euler_axes() == "zxz" else "zxz"
-        return "xz" if self.drag_euler_axes == "zxy" else "xy"
+        """拖动时的地面在 xy（z 朝上）和 xz（y 朝上）之间切换；之前设过别的方向，就先回到 xy。返回切换后的地面"""
+        self.drag_up = UP if np.allclose(self.drag_up, OUT) else OUT
+        return "xz" if np.allclose(self.drag_up, UP) else "xy"
 
     def reorient(
         self,

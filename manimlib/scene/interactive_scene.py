@@ -887,7 +887,7 @@ class InteractiveScene(Scene):
         frame = self.frame if viewport is None else viewport.get_source_viewport().frame
         plane = frame.toggle_drag_floor_plane()
         up = "z" if plane == "xy" else "y"
-        print(f"拖动地面：{plane}（{up} 朝上）")
+        print(f"拖动地面：{plane}（{up} 朝上）；任意方向用 frame.set_drag_up(法向)")
 
     # Copying code to recreate state
     def copy_frame_positioning(self):

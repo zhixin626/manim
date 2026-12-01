@@ -1081,11 +1081,8 @@ class Scene(object):
                 viewport,
             )
             ff_d_point *= self.pan_sensitivity
-            # 按这个镜头的拖动约定转（command + f 切换地面），镜头自己的 euler_axes 不变
-            frame.increment_euler_angles(
-                dtheta=-ff_d_point[0], dphi=ff_d_point[1],
-                euler_axes=frame.get_drag_euler_axes(),
-            )
+            # turntable：绕这个镜头的 drag_up 转（command + f 切换 xy/xz，frame.set_drag_up 设任意方向）
+            frame.orbit(dtheta=-ff_d_point[0], dphi=ff_d_point[1])
         # Handle frame movements
         elif self.window.is_key_pressed(ord(manim_config.key_bindings.pan)):
             frame.shift(-self._get_frame_pan_delta(point, d_point, viewport))
