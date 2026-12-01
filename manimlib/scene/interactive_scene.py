@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools as it
+import re
 import numpy as np
 import pyperclip
 from IPython.core.getipython import get_ipython
@@ -22,9 +23,11 @@ from manimlib.mobject.numbers import DecimalNumber
 from manimlib.mobject.svg.tex_mobject import Tex
 from manimlib.mobject.svg.text_mobject import Text
 from manimlib.mobject.types.dot_cloud import DotCloud
+from manimlib.mobject.types.surface import Surface
 from manimlib.mobject.types.vectorized_mobject import VGroup
 from manimlib.mobject.types.vectorized_mobject import VHighlight
 from manimlib.mobject.types.vectorized_mobject import VMobject
+from manimlib.mobject.types.viewport import Viewport
 from manimlib.scene.scene import Scene
 from manimlib.scene.scene import SceneState
 from manimlib.utils.family_ops import extract_mobject_family_members
@@ -48,6 +51,7 @@ RESIZE_KEY = manim_config.key_bindings.resize  # TODO
 COLOR_KEY = manim_config.key_bindings.color
 INFORMATION_KEY = manim_config.key_bindings.information
 CURSOR_KEY = manim_config.key_bindings.cursor
+NAME_KEY = manim_config.key_bindings.get("name") or "n"  # 按住点击，终端打印点中物体的变量名
 
 # For keyboard interactions
 
@@ -378,14 +382,23 @@ class InteractiveScene(Scene):
 
     # Functions for keyboard actions
 
+    def get_embed_namespace(self) -> dict:
+        """
+        交互界面（embed）的变量。优先用 embed 启动时交给场景的那一份：
+        reload() 会在同一个进程里新开一个交互界面，get_ipython() 却一直返回第一个，那里的变量指向 reload 之前的旧物体。
+        """
+        namespace = getattr(self, "embed_namespace", None)
+        if namespace is not None:
+            return namespace
+        shell = get_ipython()
+        return shell.user_ns if shell is not None else {}
+
     def copy_selection(self):
         names = []
-        shell = get_ipython()
+        namespace = self.get_embed_namespace()
         for mob in self.selection:
             name = str(id(mob))
-            if shell is None:
-                continue
-            for key, value in shell.user_ns.items():
+            for key, value in namespace.items():
                 if mob is value:
                     name = key
             names.append(name)
@@ -651,6 +664,211 @@ class InteractiveScene(Scene):
     ) -> None:
         super().on_mouse_drag(point, d_point, buttons, modifiers)
         self.crosshair.move_to(self.frame.to_fixed_frame_point(point))
+
+    def on_mouse_press(self, point: Vect3, button: int, mods: int) -> None:
+        super().on_mouse_press(point, button, mods)
+        if self.window is not None and self.window.is_key_pressed(ord(NAME_KEY)):
+            self.print_mobject_names_at(point)
+
+    # Looking up names
+    def print_mobject_names_at(self, point: Vect3, namespace: dict | None = None, max_hits: int = 5) -> None:
+        """
+        终端打印鼠标下的物体叫什么，从上到下列出（重叠时被盖住的也列）。
+        每个物体列出能在代码里拿到它的写法：变量名、属性路径（axes.x_axis.ticks[8]）、下标路径（dots_x[10][1]）。
+        路径的前缀就是它所在的组，所以不另外列组。namespace 默认是交互界面（embed）的变量。
+        """
+        if namespace is None:
+            namespace = self.get_embed_namespace()
+        # 容差按窗口像素算：预览窗口大小不同、镜头远近不同，手感都一样
+        window_height = self.window.size[1] if self.window is not None else 1080
+        tol = 10 * self.frame.get_height() / window_height
+        hits = self.find_mobjects_at(point, tol)
+        bold, dim, green, reset = "\033[1m", "\033[2m", "\033[32m", "\033[0m"
+        rule = dim + "─" * 48 + reset
+        print(rule)
+        if not hits:
+            print(f" {dim}鼠标下没有物体{reset}")
+            print(rule)
+            return
+        viewport_names = {}
+        for n, (mob, index, viewport) in enumerate(hits[:max_hits], start=1):
+            kind = type(mob).__name__ + ("" if index is None else f" 第 {index} 个点")
+            where = ""
+            if viewport is not None:
+                if viewport not in viewport_names:
+                    found = self.find_names(viewport, namespace) or self.find_names(viewport.get_source_viewport(), namespace)
+                    viewport_names[viewport] = found[0] if found else "viewport"
+                where = f"{dim} · {viewport_names[viewport]}{reset}"
+            print(f" {bold}{n}{reset}  {bold}{kind}{reset}{where}")
+            # 同一个变量出发的写法只留最好认的一个（axes.x_axis.ticks[8]，不要 axes[0][0][8]）
+            best = {}
+            for name in self.find_names(mob, namespace):
+                best.setdefault(re.match(r"\w+", name).group(), name)
+            names = list(best.values())
+            if not names:
+                print(f"    {dim}没有名字（没有变量指向它，也不在有名字的组里）{reset}")
+            else:
+                shown = [green + names[0] + reset, *names[1:5]]
+                more = f"   {dim}+{len(names) - 5}{reset}" if len(names) > 5 else ""
+                print("    " + "   ".join(shown) + more)
+        if len(hits) > max_hits:
+            print(f" {dim}下面还有 {len(hits) - max_hits} 个物体{reset}")
+        print(rule)
+
+    def find_mobjects_at(self, point: Vect3, tol: float) -> list[tuple[Mobject, int | None, Viewport | None]]:
+        """
+        盖住 point 的所有物体，从上到下，每个是 (物体, 点云里第几个点, 它所在的 viewport)。
+        按绘制顺序从上往下找：主场景里画在 viewport 上面的（比如窗口角上的标签）排在前面；
+        碰到点落在里面的 viewport，就换算到它的世界里接着找，找完就停（viewport 不透明，下面的东西看不到）。
+        tol 以内都算点中；一个都没点中时，退一步取 3 倍 tol 以内最近的那个（细线不用点得很准）。
+        """
+        screen_point = self._project_point_to_screen(point)
+        # 距离都在屏幕上量（按各自世界的镜头投影），斜着看的 3D 物体才点得准；
+        # 投影后的单位是"默认大小的画面"，tol 要除以镜头的缩放
+        screen_tol = tol / self.frame.get_scale()
+        leaves = [
+            sm
+            for mob in self.mobjects if mob not in self.unselectables
+            for sm in mob.family_members_with_points()
+        ]
+        candidates = []  # (距离, 物体, 第几个点, viewport, 这个世界里的屏幕 tol)
+        for mob in reversed(leaves):
+            if isinstance(mob, Viewport):
+                corners = self._get_viewport_screen_points(mob)
+                if not any(self._point_in_screen_triangle(screen_point, tri) for tri in (corners[:3], corners[3:6])):
+                    continue
+                world_frame = mob.get_source_viewport().frame
+                world_point = self._point_to_viewport_frame(point, mob)
+                world_tol = get_norm(self._point_to_viewport_frame(point + tol * RIGHT, mob) - world_point)
+                world_screen_point = self.project_to_screen(world_point[None], world_frame)[0]
+                world_screen_tol = world_tol / world_frame.get_scale()
+                world_leaves = [sm for m in mob.get_source_viewport().mobjects for sm in m.family_members_with_points()]
+                for leaf in reversed(world_leaves):
+                    dist, index = self.leaf_distance(leaf, world_screen_point, world_frame)
+                    candidates.append((dist, leaf, index, mob, world_screen_tol))
+                break
+            dist, index = self.leaf_distance(mob, screen_point[:2], self.frame)
+            candidates.append((dist, mob, index, None, screen_tol))
+        hits = [(mob, index, viewport) for dist, mob, index, viewport, t in candidates if dist <= t]
+        if not hits:
+            near = [c for c in candidates if c[0] <= 3 * c[4]]
+            if near:
+                _, mob, index, viewport, _ = min(near, key=lambda c: c[0] / c[4])
+                hits = [(mob, index, viewport)]
+        return hits
+
+    @staticmethod
+    def project_to_screen(points: np.ndarray, frame, fixed_in_frame: bool = False) -> np.ndarray:
+        """
+        一组点按 frame 的镜头投影到屏幕（单位是默认大小的画面），返回 (n, 2) 和 _project_point_to_screen 一致。
+        和画面固定的物体（fix_in_frame）本来就是屏幕坐标，不投影。
+        """
+        if fixed_in_frame:
+            return points[:, :2]
+        view = frame.get_view_matrix()
+        fixed = points @ view[:3, :3].T + view[:3, 3]
+        perspective = 1 - frame.get_scale() / frame.get_focal_distance() * fixed[:, 2]
+        perspective[np.isclose(perspective, 0)] = 1
+        return fixed[:, :2] / perspective[:, None]
+
+    @staticmethod
+    def leaf_distance(mob: Mobject, screen_point: np.ndarray, frame) -> tuple[float, int | None]:
+        """
+        屏幕上 screen_point 到 mob 的距离（盖住就是 0），看不见的物体是无穷远；点云再给出最近的是第几个点。
+        点云按每个点的圆算，只有线的 VMobject 按折线（贝塞尔控制点连成的）算，
+        曲面按三角形算，其余（填充的形状、图片等）按投影后的外接矩形算。
+        """
+        p = screen_point[:2]
+        points = mob.get_points()
+        if len(points) == 0:
+            return np.inf, None
+        screen = InteractiveScene.project_to_screen(points, frame, mob.is_fixed_in_frame())
+
+        def to_box(pts):
+            low, high = pts.min(axis=0), pts.max(axis=0)
+            return float(get_norm(np.maximum(np.maximum(low - p, p - high), 0)))
+
+        if isinstance(mob, VMobject):
+            filled = mob.get_fill_opacity() > 0
+            if not filled and mob.get_stroke_opacity() == 0:
+                return np.inf, None
+            if filled:
+                return to_box(screen), None
+            if len(screen) < 2:
+                return np.inf, None
+            a, b = screen[:-1], screen[1:]
+            ab = b - a
+            t = np.clip(np.sum((p - a) * ab, axis=1) / np.maximum(np.sum(ab * ab, axis=1), 1e-12), 0, 1)
+            return float(np.min(np.linalg.norm(a + t[:, None] * ab - p, axis=1))), None
+
+        # 其余物体看 rgba 的透明度判断看不看得见（没有 rgba 的当作看得见）
+        if "rgba" in mob.data.dtype.names:
+            visible = mob.data["rgba"][:, 3] > 0
+        else:
+            visible = np.ones(len(points), dtype=bool)
+        if not visible.any():
+            return np.inf, None
+
+        if isinstance(mob, DotCloud):
+            # 透视下近大远小，半径跟着点一起缩放
+            dists = np.linalg.norm(screen - p, axis=1) - mob.get_radii()[:, 0] / frame.get_scale()
+            dists[~visible] = np.inf
+            index = int(np.argmin(dists))
+            return max(float(dists[index]), 0.0), index
+
+        triangles = getattr(mob, "triangle_indices", None)
+        if isinstance(mob, Surface) and triangles is not None and len(triangles) >= 3:
+            # 只看至少有一个顶点看得见的三角形（span 扫描时没亮的部分点不中）
+            tri = triangles[:len(triangles) // 3 * 3].reshape(-1, 3)
+            tri = tri[visible[tri].any(axis=1)]
+            a, b, c = screen[tri[:, 0]], screen[tri[:, 1]], screen[tri[:, 2]]
+            v0, v1, v2 = b - a, c - a, p - a
+            d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+            d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+            denom = d00 * d11 - d01 * d01
+            ok = np.abs(denom) > 1e-12
+            u = np.where(ok, (d11 * d20 - d01 * d21) / np.where(ok, denom, 1), -1)
+            v = np.where(ok, (d00 * d21 - d01 * d20) / np.where(ok, denom, 1), -1)
+            if (ok & (u >= 0) & (v >= 0) & (u + v <= 1)).any():
+                return 0.0, None
+            return float(np.min(np.linalg.norm(screen[visible] - p, axis=1))), None
+
+        return to_box(screen[visible]), None
+
+    @staticmethod
+    def find_names(target: Mobject, namespace: dict, max_depth: int = 8) -> list[str]:
+        """
+        能拿到 target 的写法：变量名、属性路径（axes.x_axis）、下标路径（dots_x[10][1]），
+        也查装着物体的 list、tuple。属性路径和短的排前面。
+        """
+        results = []
+
+        def search(mob, path, depth):
+            if mob is target:
+                results.append(path)
+                return
+            if depth >= max_depth or target not in mob.get_family():
+                return
+            family = mob.get_family()
+            # 只认指向自己家族成员的属性（axes.x_axis、number_line.ticks），存的副本、target 这些不算
+            for attr, value in vars(mob).items():
+                if attr.startswith("_") or attr in ("submobjects", "parents", "family") or value is mob:
+                    continue
+                if isinstance(value, Mobject) and value in family:
+                    search(value, f"{path}.{attr}", depth + 1)
+            for i, sub in enumerate(mob.submobjects):
+                search(sub, f"{path}[{i}]", depth + 1)
+
+        for name, value in namespace.items():
+            if name.startswith("_") or name == "self":
+                continue
+            if isinstance(value, Mobject):
+                search(value, name, 0)
+            elif isinstance(value, (list, tuple)) and len(value) < 1000:
+                for i, item in enumerate(value):
+                    if isinstance(item, Mobject):
+                        search(item, f"{name}[{i}]", 1)
+        return sorted(dict.fromkeys(results), key=lambda path: (path.count("["), path.count("."), len(path)))
 
     def on_mouse_release(self, point: Vect3, button: int, mods: int) -> None:
         super().on_mouse_release(point, button, mods)
