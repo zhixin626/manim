@@ -14,6 +14,7 @@ from pyglet.window import key as PygletWindowKeys
 
 from manimlib.animation.animation import prepare_animation
 from manimlib.animation.composition import AnimationGroup
+from manimlib.animation.transform import Transform
 from manimlib.camera.camera import Camera
 from manimlib.camera.camera_frame import CameraFrame
 from manimlib.config import manim_config
@@ -1081,8 +1082,8 @@ class Scene(object):
                 viewport,
             )
             ff_d_point *= self.pan_sensitivity
-            # turntable：绕这个镜头的 drag_up 转（command + f 切换 xy/xz，frame.set_drag_up 设任意方向）
-            frame.orbit(dtheta=-ff_d_point[0], dphi=ff_d_point[1])
+            # 地面是这个镜头的工作平面（frame.set_work_plane，command + f 切回世界 xy）
+            frame.drag_euler_angles(dtheta=-ff_d_point[0], dphi=ff_d_point[1])
         # Handle frame movements
         elif self.window.is_key_pressed(ord(manim_config.key_bindings.pan)):
             frame.shift(-self._get_frame_pan_delta(point, d_point, viewport))
@@ -1188,7 +1189,8 @@ class Scene(object):
             frame, _ = self.get_frame_at_point(
                 self.mouse_point.get_center()
             )
-            self.play(frame.animate.to_default_state())
+            # 设了工作平面就正对它，否则回默认状态
+            self.play(Transform(frame, frame.get_reset_target()))
         elif char == "z" and (modifiers & (PygletWindowKeys.MOD_COMMAND | PygletWindowKeys.MOD_CTRL)):
             self.undo()
         elif char == "z" and (modifiers & (PygletWindowKeys.MOD_COMMAND | PygletWindowKeys.MOD_CTRL | PygletWindowKeys.MOD_SHIFT)):

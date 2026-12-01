@@ -13,6 +13,7 @@ from manimlib.constants import PI
 from manimlib.constants import GREY
 from manimlib.mobject.frame import Rectangle
 from manimlib.mobject.mobject import Mobject
+from manimlib.utils.space_ops import get_norm
 from manimlib.utils.space_ops import normalize
 from manimlib.utils.simple_functions import clip
 
@@ -46,9 +47,11 @@ class CameraFrame(Mobject):
         self.id4x4 = np.identity(4)
         self.camera_location = OUT  # This will be updated by set_points
         self.euler_axes = euler_axes
-        # 交互时按住 d 拖动按 turntable 转镜头：横着拖绕"朝上方向"转，竖着拖抬高、压低视角。
-        # 只管拖动的手感：euler_axes 不变，reorient 和复制出来的 reorient 都还按 euler_axes 解释
-        self.drag_up = OUT
+        # 工作平面（set_work_plane）：交互时 r 正对它，按住 d 拖动以它的 xy 为地面。
+        # 只管交互的手感，reorient 和 shift + d 复制出来的 reorient 都还是世界坐标
+        self.work_basis = None  # 3x3，三列是工作平面的 x、y、z
+        self.work_center = None
+        self.use_work_plane = False
 
         self.set_points(np.array([ORIGIN, LEFT, RIGHT, DOWN, UP]))
         self.set_width(frame_shape[0], stretch=True)
@@ -76,29 +79,22 @@ class CameraFrame(Mobject):
         self.set_orientation(self.default_orientation)
         return self
 
-    def get_euler_angles(self, euler_axes: str | None = None) -> np.ndarray:
-        """(theta, phi, gamma)；euler_axes 不给就按这个镜头自己的约定"""
-        euler_axes = euler_axes or self.euler_axes
-        orientation = self.get_orientation()
+    def get_euler_angles(self, orientation: Rotation | None = None) -> np.ndarray:
+        """(theta, phi, gamma)；orientation 不给就是这个镜头当前的朝向"""
+        if orientation is None:
+            orientation = self.get_orientation()
         if np.isclose(orientation.as_quat(), [0, 0, 0, 1]).all():
             return np.zeros(3)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', UserWarning)  # Ignore UserWarnings
-            angles = orientation.as_euler(euler_axes)[::-1]
-        # Handle Gimble lock case：theta、gamma 绕的是同一根轴，只有和（或差）有意义，都算到 theta 上
-        if euler_axes == "zxz":
+            angles = orientation.as_euler(self.euler_axes)[::-1]
+        # Handle Gimble lock case
+        if self.euler_axes == "zxz":
             if np.isclose(angles[1], 0, atol=1e-2):
                 angles[0] = angles[0] + angles[2]
                 angles[2] = 0
             if np.isclose(angles[1], PI, atol=1e-2):
                 angles[0] = angles[0] - angles[2]
-                angles[2] = 0
-        elif euler_axes == "zxy":
-            if np.isclose(angles[1], PI / 2, atol=1e-2):
-                angles[0] = angles[0] - angles[2]
-                angles[2] = 0
-            if np.isclose(angles[1], -PI / 2, atol=1e-2):
-                angles[0] = angles[0] + angles[2]
                 angles[2] = 0
         return angles
 
@@ -224,56 +220,75 @@ class CameraFrame(Mobject):
         dtheta: float = 0,
         dphi: float = 0,
         dgamma: float = 0,
-        units: float = RADIANS,
-        euler_axes: str | None = None,
+        units: float = RADIANS
     ):
-        """euler_axes 不给就按这个镜头自己的约定；给了就按它增减，镜头的 euler_axes 不变"""
-        euler_axes = euler_axes or self.euler_axes
-        angles = self.get_euler_angles(euler_axes)
+        angles = self.get_euler_angles()
         new_angles = angles + np.array([dtheta, dphi, dgamma]) * units
 
         # Limit range for phi
-        if euler_axes == "zxz":
+        if self.euler_axes == "zxz":
             new_angles[1] = clip(new_angles[1], 0, PI)
-        elif euler_axes == "zxy":
+        elif self.euler_axes == "zxy":
             new_angles[1] = clip(new_angles[1], -PI / 2, PI / 2)
 
-        new_rot = Rotation.from_euler(euler_axes, new_angles[::-1])
+        new_rot = Rotation.from_euler(self.euler_axes, new_angles[::-1])
         self.set_orientation(new_rot)
         return self
 
     def set_euler_axes(self, seq: str):
         self.euler_axes = seq
 
-    def orbit(self, dtheta: float = 0, dphi: float = 0, up: Vect3 | None = None, units: float = RADIANS):
+    # 工作平面
+    def set_work_plane(self, x: Vect3, y: Vect3, center: Vect3 | None = None) -> Self:
         """
-        turntable 式转镜头（Blender 默认的视角转法），绕画面中心：
-            dtheta  绕 up 转（横着拖）
-            dphi    抬高或压低视角（竖着拖）；视线和 up 的夹角限制在 0 到 PI，不会翻过头顶
-        up 不给就用 drag_up。up 是 z 时和 increment_euler_angles(dtheta, dphi)（zxz）一样，
-        但 up 可以是任意方向，比如一张斜着的平面的法向，就绕着这张平面转
+        设工作平面，之后交互时 r 正对它、按住 d 拖动以它的 xy 为地面（command + f 可以切回世界的 xy）：
+            frame.set_work_plane(v1, v2)               v1、v2 是平面里任意两个不平行的向量，不用垂直
+            frame.set_work_plane(v1, v2, center=p)     r 的时候画面中心移到 p；不给就保持当时的中心
+        x 方向严格保留，z 是 x × y 的方向，y 再取 z × x：所以 r 时 x 朝右，y 只决定从平面的哪一面看，
+        想从另一面看就把两个参数对调。不改画面，也不影响渲染
         """
-        up = normalize(self.drag_up if up is None else up)
-        orientation = self.get_orientation()
-        to_cam = orientation.apply(OUT)
-        # 俯仰轴取和 up、视线都垂直的水平方向（镜头没有侧倾时就是镜头的右方向）；正好看着 up 时退回镜头的右方向
-        tilt_axis = np.cross(up, to_cam)
-        tilt_axis = orientation.apply(RIGHT) if np.linalg.norm(tilt_axis) < 1e-6 else normalize(tilt_axis)
-        phi = np.arccos(clip(np.dot(to_cam, up), -1, 1))
-        dphi = clip(phi + dphi * units, 1e-3, PI - 1e-3) - phi
-        rot = Rotation.from_rotvec(dtheta * units * up) * Rotation.from_rotvec(dphi * tilt_axis)
-        self.set_orientation(rot * orientation)
+        x = normalize(np.array(x, dtype=float))
+        z = np.cross(x, np.array(y, dtype=float))
+        if get_norm(z) < 1e-8:
+            raise ValueError("set_work_plane: x 和 y 不能平行")
+        z = normalize(z)
+        self.work_basis = np.column_stack([x, np.cross(z, x), z])
+        self.work_center = None if center is None else np.array(center, dtype=float)
+        self.use_work_plane = True
         return self
 
-    def set_drag_up(self, up: Vect3) -> Self:
-        """拖动时的"朝上方向"，比如 frame.set_drag_up(plane_normal) 就绕着那张平面转"""
-        self.drag_up = normalize(np.array(up, dtype=float))
+    def toggle_work_plane(self) -> bool:
+        """交互时的地面在世界 xy 和工作平面之间切换，返回现在是否用工作平面；没设过工作平面就一直是世界 xy"""
+        self.use_work_plane = self.work_basis is not None and not self.use_work_plane
+        return self.use_work_plane
+
+    def get_drag_basis(self) -> np.ndarray:
+        """交互时用的坐标系（三列 x、y、z）：用工作平面时是它，否则是世界坐标"""
+        if self.use_work_plane and self.work_basis is not None:
+            return self.work_basis
+        return np.identity(3)
+
+    def drag_euler_angles(self, dtheta: float = 0, dphi: float = 0) -> Self:
+        """
+        按住 d 拖动时转镜头：和世界里的 increment_euler_angles(dtheta, dphi) 手感一样（zxz，phi 限制在 0 到 PI），
+        只是 theta、phi 量在 get_drag_basis() 这套坐标里，所以地面是工作平面的 xy
+        """
+        basis = Rotation.from_matrix(self.get_drag_basis())
+        local = basis.inv() * self.get_orientation()
+        theta, phi, gamma = self.get_euler_angles(local)
+        local = Rotation.from_euler("zxz", [gamma, clip(phi + dphi, 0, PI), theta + dtheta])
+        self.set_orientation(basis * local)
         return self
 
-    def toggle_drag_floor_plane(self) -> str:
-        """拖动时的地面在 xy（z 朝上）和 xz（y 朝上）之间切换；之前设过别的方向，就先回到 xy。返回切换后的地面"""
-        self.drag_up = UP if np.allclose(self.drag_up, OUT) else OUT
-        return "xz" if np.allclose(self.drag_up, UP) else "xy"
+    def get_reset_target(self) -> CameraFrame:
+        """r 的目标画面：用工作平面时正对它（x 朝右，y 朝上，中心按 set_work_plane 的 center），否则回默认状态"""
+        target = self.copy()
+        if not (self.use_work_plane and self.work_basis is not None):
+            return target.to_default_state()
+        target.set_orientation(Rotation.from_matrix(self.work_basis))
+        if self.work_center is not None:
+            target.move_to(self.work_center)
+        return target
 
     def reorient(
         self,
