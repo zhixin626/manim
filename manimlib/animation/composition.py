@@ -76,6 +76,9 @@ class AnimationGroup(Animation):
         return self.group
 
     def begin(self) -> None:
+        # 和 Animation.begin 一样：给了 time_span 时，整段至少要跑到它的结束时刻
+        if self.time_span is not None:
+            self.run_time = max(self.time_span[1], self.run_time)
         self.group.set_animating_status(True)
         for anim in self.animations:
             anim.begin()
@@ -126,7 +129,8 @@ class AnimationGroup(Animation):
         # times might not correspond to actual times,
         # e.g. of the surrounding scene.  Instead they'd
         # be a rescaled version.  But that's okay!
-        time = alpha * self.max_end_time
+        # 先按 time_span 换算：组里的动画只在 time_span 那一段里跑完
+        time = self.time_spanned_alpha(alpha) * self.max_end_time
         for anim, start_time, end_time in self.anims_with_timings:
             anim_time = end_time - start_time
             if anim_time == 0:
