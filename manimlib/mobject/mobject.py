@@ -2026,9 +2026,11 @@ class Mobject(object):
                 key for key in sm.data.dtype.names
                 if arrays_match(sm1.data[key], sm2.data[key])
             )
+            # 按每个子物体自己的 uniform 比较；原来比的是顶层物体的，顶层组的值碰巧相同时，
+            # 子物体里真正在变的 uniform（比如 scale_stroke_with_zoom）也会被锁住不插值
             sm.lock_uniforms(
-                key for key in self.uniforms
-                if all(listify(mobject1.uniforms.get(key, 0) == mobject2.uniforms.get(key, 0)))
+                key for key in sm.uniforms
+                if all(listify(sm1.uniforms.get(key, 0) == sm2.uniforms.get(key, 0)))
             )
             sm.const_data_keys = set(
                 key for key in sm.data.dtype.names
