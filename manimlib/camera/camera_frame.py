@@ -239,11 +239,20 @@ class CameraFrame(Mobject):
         self.euler_axes = seq
 
     # 工作平面
-    def set_work_plane(self, x: Vect3, y: Vect3, center: Vect3 | None = None) -> Self:
+    def set_work_plane(
+        self,
+        x: Vect3,
+        y: Vect3,
+        center: Vect3 | None = None,
+        activate: bool = False,
+    ) -> Self:
         """
-        设工作平面，之后交互时 r 正对它、按住 d 拖动以它的 xy 为地面（command + f 可以切回世界的 xy）：
-            frame.set_work_plane(v1, v2)               v1、v2 是平面里任意两个不平行的向量，不用垂直
-            frame.set_work_plane(v1, v2, center=p)     r 的时候画面中心移到 p；不给就保持当时的中心
+        设工作平面。设了不自动启用：交互时按 command / ctrl + f 切到它，之后 r 正对它、按住 d 拖动以它的 xy 为地面
+        （再按一次切回世界的 xy）：
+            frame.set_work_plane(v1, v2)                  v1、v2 是平面里任意两个不平行的向量，不用垂直
+            frame.set_work_plane(v1, v2, center=p)        r 的时候画面中心移到 p；不给就保持当时的中心
+            frame.set_work_plane(v1, v2, activate=True)   设完立即启用（代码里也可以之后调 toggle_work_plane()）
+        activate 不给时，启用状态保持原样：已经启用着的，换一张平面还是启用着。
         x 方向严格保留，z 是 x × y 的方向，y 再取 z × x：所以 r 时 x 朝右，y 只决定从平面的哪一面看，
         想从另一面看就把两个参数对调。不改画面，也不影响渲染
         """
@@ -254,7 +263,8 @@ class CameraFrame(Mobject):
         z = normalize(z)
         self.work_basis = np.column_stack([x, np.cross(z, x), z])
         self.work_center = None if center is None else np.array(center, dtype=float)
-        self.use_work_plane = True
+        if activate:
+            self.use_work_plane = True
         return self
 
     def toggle_work_plane(self) -> bool:
