@@ -935,12 +935,14 @@ class VMobject(Mobject):
 
         area_vect = self.get_area_vector()
         area = get_norm(area_vect)
-        if area > 0:
+        p = self.get_points()
+        extent = get_norm(p.max(axis=0) - p.min(axis=0))
+        # 面积要和尺寸相比才算数：一条直线的面积只是浮点噪声，拿它当法向会每帧乱跳（3D 里 TracingTail 缩短时描边闪烁）
+        if area > 1e-6 * extent * extent:
             normal = area_vect / area
         else:
             # 面积为 0（比如一段直线）：用前两段非零的位移算。截出来的子曲线开头常有控制点和端点重合，
             # 直接用 p[1]-p[0] 是零向量，会退化成 DOWN，描边就朝错的方向展开（竖直的虚线段画成斜的）
-            p = self.get_points()
             diffs = [v for v in np.diff(p, axis=0) if get_norm(v) > self.tolerance_for_point_equality]
             if not diffs:
                 normal = OUT
