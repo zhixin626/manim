@@ -7,6 +7,7 @@ from moderngl_window.context.pyglet.window import Window as PygletWindow
 from moderngl_window.timers.clock import Timer
 from pyglet.window import key as PygletWindowKeys
 from functools import wraps
+import pyglet
 import screeninfo
 
 from manimlib.constants import ASPECT_RATIO
@@ -139,6 +140,29 @@ class Window(PygletWindow):
             coords[:2] -= 0.5 * fixed_frame_shape
         return frame.from_fixed_frame_point(coords, relative)
 
+    def get_mouse_pixel_coords(self) -> tuple[float, float]:
+        """
+        鼠标此刻的位置，和鼠标事件里的 x、y 同一套坐标。
+        macOS 上直接问系统：窗口没有焦点时收不到移动事件，切回来后 pyglet 记的还是旧位置。
+        """
+        window = self._window
+        if not hasattr(window, "_nswindow"):
+            return window._mouse_x, window._mouse_y
+        point = window._nswindow.mouseLocationOutsideOfEventStream()
+        point = window._nsview.convertPoint_fromView_(point, None)
+        # 换算和 pyglet 的 getMousePosition 一致
+        stretch = pyglet.options.dpi_scaling == "stretch"
+        factor = 1 if stretch else window._nswindow.backingScaleFactor()
+        return point.x * factor, point.y * factor
+
+    def update_mouse_point(self) -> None:
+        """
+        scene.mouse_point 存的是场景坐标，只在鼠标移动时更新；主镜头动过以后，它就不在鼠标底下了。
+        按键要看鼠标在哪个 Viewport 里，所以按键前重新算一次。
+        """
+        point = self.pixel_coords_to_space_coords(*self.get_mouse_pixel_coords())
+        self.scene.mouse_point.move_to(point)
+
     def has_undrawn_event(self) -> bool:
         return self._has_undrawn_event
 
@@ -213,6 +237,7 @@ class Window(PygletWindow):
         super().on_key_press(symbol, modifiers)
         if not self.scene:
             return
+        self.update_mouse_point()
         self.scene.on_key_press(symbol, modifiers)
 
     @note_undrawn_event
