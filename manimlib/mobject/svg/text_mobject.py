@@ -95,7 +95,7 @@ def markup_to_svg(
         alignment=alignment,
         pango_width=pango_width
     )
-    result = temp_file.read_text()
+    result = temp_file.read_text(encoding="utf-8")
     os.remove(temp_file)
     return result
 
