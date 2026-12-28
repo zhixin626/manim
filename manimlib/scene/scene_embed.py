@@ -27,8 +27,11 @@ class InteractiveSceneEmbed:
     def __init__(self, scene: Scene):
         self.scene = scene
         self.checkpoint_manager = CheckpointManager()
+        self.checkpoint_manager.load_sections(scene.section_checkpoints)
+        scene.checkpoint_manager = self.checkpoint_manager  # self.get_states() 要用
 
         self.shell = self.get_ipython_shell_for_embedded_scene()
+        scene.embed_namespace = self.shell.user_ns  # n+点击查名字要用；不能靠 get_ipython()，reload() 以后它还是旧的
         self.enable_gui()
         self.ensure_frame_update_post_cell()
         self.ensure_flash_on_error()
@@ -80,6 +83,9 @@ class InteractiveSceneEmbed:
             checkpoint_paste=self.checkpoint_paste,
             clear_checkpoints=self.checkpoint_manager.clear_checkpoints,
             checkpoint_variables=self.checkpoint_manager.set_track_variables,
+            goto=self.goto,
+            sections=self.checkpoint_manager.print_sections,
+            states=StatesView(self.checkpoint_manager, scene),
             reload=self.reload_scene  # Defined below
         )
 
@@ -188,6 +194,10 @@ class InteractiveSceneEmbed:
 
         self.shell.events.register("pre_run_cell", pre_cell_func)
 
+    def goto(self, text: str = "") -> None:
+        """回到标题里含 text 的那个检查点（-se 时的 ## 小节，或粘贴过的小节），只回去、不运行代码。"""
+        self.checkpoint_manager.goto(self.scene, text, self.shell.user_ns)
+
     def checkpoint_paste(
         self,
         skip: bool = False,
@@ -197,6 +207,19 @@ class InteractiveSceneEmbed:
     ):
         with self.scene.temp_config_change(skip, record, progress_bar, fps):
             self.checkpoint_manager.checkpoint_paste(self.shell, self.scene)
+
+
+class StatesView:
+    """交互界面里输入 states（或 states()）就列出存着的检查点。"""
+    def __init__(self, manager: CheckpointManager, scene: Scene):
+        self.manager = manager
+        self.scene = scene
+
+    def __repr__(self) -> str:
+        return self.manager.describe(self.scene)
+
+    def __call__(self) -> None:
+        print(self)
 
 
 class CheckpointManager:
@@ -258,3 +281,45 @@ class CheckpointManager:
     def clear_checkpoints(self):
         self.checkpoint_states = dict()
         self.variable_snapshots = dict()
+
+    def load_sections(self, sections: dict[str, tuple]) -> None:
+        """登记 -se 时 ## 小节开头存的档（Scene.mark_section），和粘贴时存的检查点一样用。"""
+        self.section_keys = set(sections)
+        for key, (state, snapshot) in sections.items():
+            self.checkpoint_states[key] = state
+            if snapshot is not None:
+                self.variable_snapshots[key] = snapshot
+
+    def describe(self, scene=None) -> str:
+        """存着的检查点：标题、第几个动画、场景时间、从哪来（-se 跳过时 ## 自动存的，还是粘贴代码块时存的）。"""
+        dim, reset = "\033[2m", "\033[0m"
+        if not self.checkpoint_states:
+            lines = [f"{dim}还没有检查点{reset}"]
+        else:
+            lines = []
+            for n, (key, state) in enumerate(self.checkpoint_states.items(), start=1):
+                source = "-se 自动" if key in getattr(self, "section_keys", ()) else "粘贴"
+                lines.append(f"{n:>3}  {key}   {dim}第 {state.num_plays} 个动画 · {state.time:.1f}s · {source}{reset}")
+        if scene is not None:
+            lines.append(f"{dim}另有 undo {len(scene.undo_stack)} 步、redo {len(scene.redo_stack)} 步{reset}")
+        return "\n".join(lines)
+
+    def print_sections(self) -> None:
+        print(self.describe())
+
+    def goto(self, scene, text: str, namespace: dict | None = None) -> None:
+        """
+        回到标题里含 text 的第一个检查点。只回去、不运行；后面的检查点留着（没有跑新代码，它们还是对的），
+        之后粘贴代码块运行时，才会像 checkpoint_paste 一样清掉后面的。
+        """
+        keys = [key for key in self.checkpoint_states if text.lower() in key.lower()]
+        if not keys:
+            print(f"没有标题里含 {text!r} 的检查点，现有的：")
+            self.print_sections()
+            return
+        key = keys[0]
+        snapshot = self.variable_snapshots.get(key)
+        if snapshot is not None and namespace is not None:
+            snapshot.restore(namespace)
+        scene.restore_state(self.checkpoint_states[key])
+        print(f"回到 {key}")

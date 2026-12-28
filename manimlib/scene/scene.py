@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import platform
 import random
+import inspect
 import time
 from functools import wraps
 from contextlib import contextmanager
@@ -77,6 +78,7 @@ class Scene(object):
         show_animation_progress: bool = False,
         leave_progress_bars: bool = False,
         preview_while_skipping: bool = True,
+        preview_interval: float | None = 0.1,
         presenter_mode: bool = False,
         default_wait_time: float = 1.0,
     ):
@@ -87,6 +89,9 @@ class Scene(object):
         self.show_animation_progress = show_animation_progress
         self.leave_progress_bars = leave_progress_bars
         self.preview_while_skipping = preview_while_skipping
+        # 跳过动画时多久画一帧预览（秒）：0 每个动画都画，None 不画；## 小节开头总会画一帧
+        self.preview_interval = preview_interval
+        self.last_preview_time = -np.inf
         self.presenter_mode = presenter_mode
         self.default_wait_time = default_wait_time
 
@@ -122,6 +127,7 @@ class Scene(object):
         self.camera.frame.render_owner = self
         self.viewports: list[Mobject] = []
         self.render_groups: list[Mobject] = []
+        self.render_groups_dirty = True
         self.id_to_mobject_map: dict[int, Mobject] = dict()
         self.num_plays: int = 0
         self.time: float = 0
@@ -129,6 +135,8 @@ class Scene(object):
         self.original_skipping_status: bool = self.skip_animations
         self.undo_stack = []
         self.redo_stack = []
+        # -se 时 ## 小节开头存的档：{"## 标题": (场景状态, 变量快照)}，进 embed 后登记成 checkpoint
+        self.section_checkpoints: dict[str, tuple] = dict()
 
         if self.start_at_animation_number is not None:
             self.skip_animations = True
@@ -233,7 +241,7 @@ class Scene(object):
         self.render_viewports()
         if self.window is not None:
             self.camera.use_window_fbo(False)
-            self.camera.capture(*self.render_groups)
+            self.camera.capture(*self.get_render_groups())
         image = self.camera.get_image()
         if self.window is not None:
             self.camera.use_window_fbo(True)
@@ -262,7 +270,7 @@ class Scene(object):
             raise EndScene()
 
         self.render_viewports(only_if_changed=event_only)
-        self.camera.capture(*self.render_groups)
+        self.camera.capture(*self.get_render_groups())
 
         if self.window and not self.skip_animations:
             vt = self.time - self.virtual_animation_start_time
@@ -321,6 +329,12 @@ class Scene(object):
     def get_mobject_family_members(self) -> list[Mobject]:
         return extract_mobject_family_members(self.mobjects)
 
+    def get_render_groups(self) -> list[Mobject]:
+        if self.render_groups_dirty:
+            self.assemble_render_groups()
+            self.render_groups_dirty = False
+        return self.render_groups
+
     def assemble_render_groups(self):
         """
         Rendering can be more efficient when mobjects of the
@@ -345,7 +359,8 @@ class Scene(object):
         def wrapper(self, *args, **kwargs):
             func(self, *args, **kwargs)
             self._refresh_viewports()
-            self.assemble_render_groups()
+            # 物体列表一变就重新分组太费时间（跳过动画时 add/remove 成千上万次），画之前再分
+            self.render_groups_dirty = True
             return self
         return wrapper
 
@@ -669,10 +684,25 @@ class Scene(object):
             self.file_writer.end_animation()
 
         if self.preview_while_skipping and self.skip_animations and self.window is not None:
-            # Show some quick frames along the way
-            self.update_frame(dt=0, force_draw=True)
+            self.preview_skipped_frame()
 
         self.num_plays += 1
+
+    def preview_skipped_frame(self, force: bool = False) -> None:
+        """
+        跳过动画时画一帧预览（画面停在刚播完的那个动画的最后一帧）。
+        每个动画都画太慢（渲染 + 等屏幕刷新），所以最多每 preview_interval 秒画一帧；
+        没到时间就只处理窗口事件，跳过的时候窗口也不会卡住。force 时一定画（## 小节开头）。
+        """
+        if self.window is None:
+            return
+        now = time.time()
+        interval = self.preview_interval
+        if force or (interval is not None and now - self.last_preview_time >= interval):
+            self.update_frame(dt=0, force_draw=True)
+            self.last_preview_time = time.time()
+        else:
+            self.window._window.dispatch_events()
 
     def begin_animations(self, animations: Iterable[Animation]) -> None:
         active_mobjects = self.get_active_mobjects()
@@ -826,6 +856,33 @@ class Scene(object):
         time, num_plays = self.time, self.num_plays
         self.restore_state(scene_state)
         self.time, self.num_plays = time, num_plays
+
+    def mark_section(self, key: str, namespace: dict | None = None) -> None:
+        """
+        ## 小节开头存档，-se 时由 extract_scene.mark_key_sections 自动插入。
+        进 embed 后：粘贴以这行 ## 开头的代码块再 checkpoint_paste() 会先回到这里；goto("标题") 只回到这里。
+        跳过动画时顺便画一帧预览（上一节的最后一帧）。
+        """
+        from manimlib.scene.variable_snapshot import VariableSnapshot
+        snapshot = None
+        if namespace is not None:
+            # 交互界面的变量 = 模块全局 + construct 的局部变量；只记局部的话，
+            # 回溯时 WHITE、PI 这些全局名字会被当成"之后才出现的变量"删掉
+            caller_globals = inspect.currentframe().f_back.f_globals
+            snapshot = VariableSnapshot({**caller_globals, **namespace}, self)
+        self.section_checkpoints[key] = (self.get_state(), snapshot)
+        if self.skip_animations:
+            self.preview_skipped_frame(force=True)
+
+    def get_states(self) -> None:
+        """打印存着的检查点（交互界面里也可以直接输入 states）。"""
+        manager = getattr(self, "checkpoint_manager", None)
+        if manager is not None:
+            print(manager.describe(self))
+        elif self.section_checkpoints:
+            print("\n".join(self.section_checkpoints))
+        else:
+            print("还没有检查点")
 
     def save_state(self) -> None:
         state = self.get_state()

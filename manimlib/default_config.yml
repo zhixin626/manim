@@ -70,6 +70,9 @@ scene:
   # When skipping animations, should a single frame be rendered
   # at the end of each play call?
   preview_while_skipping: True
+  # 跳过动画时最多每隔几秒画一帧预览：越小看到的帧越多，跳过越慢（每帧约 30ms）。
+  # 0 每个动画都画一帧，null 不画；## 小节开头总会画一帧
+  preview_interval: 0.1
   # How long does a scene pause on Scene.wait calls
   default_wait_time: 1.0
 vmobject:

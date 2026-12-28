@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import copy
 import inspect
+import io
 import sys
+import tokenize
 
 from manimlib.module_loader import ModuleLoader
 
@@ -143,6 +145,42 @@ def get_indent(code_lines: list[str], line_number: int) -> str:
     return n_spaces * " "
 
 
+def mark_key_sections(lines: list[str], end_line: int) -> list[str]:
+    """
+    -se 时把 embed 那一行之前、同一个场景类里每一行独立的 `## 标题` 注释，原地换成
+        self.mark_section("## 标题", locals())  ## 标题
+    行号不变（-se 的行号、报错的行号都还对）。只换括号外面、缩进和下一行代码一样的注释，换完一定还是合法的代码。
+    """
+    class_rows = [i for i in range(min(end_line, len(lines))) if lines[i].startswith("class ")]
+    if not class_rows:
+        return lines
+    class_start = class_rows[-1]
+    lines = list(lines)
+    depth = 0
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO("\n".join(lines) + "\n").readline))
+    except (tokenize.TokenError, IndentationError):
+        return lines
+    for tok in tokens:
+        if tok.type == tokenize.OP and tok.string in "([{":
+            depth += 1
+        elif tok.type == tokenize.OP and tok.string in ")]}":
+            depth -= 1
+        elif tok.type == tokenize.COMMENT and depth == 0:
+            row, col = tok.start[0] - 1, tok.start[1]
+            comment = tok.string.rstrip()
+            if not (class_start < row < end_line) or lines[row][:col].strip():
+                continue
+            if not comment.startswith("##") or comment.startswith("###"):
+                continue
+            indent = lines[row][:col]
+            next_code = next((line for line in lines[row + 1:] if line.strip() and not line.lstrip().startswith("#")), "")
+            if len(indent) < 8 or next_code[:len(next_code) - len(next_code.lstrip())] != indent:
+                continue
+            lines[row] = f"{indent}self.mark_section({comment!r}, locals())  {comment}"
+    return lines
+
+
 def insert_embed_line_to_module(module: Module, run_config: Dict) -> None:
     """
     This is hacky, but convenient. When user includes the argument "-e", it will try
@@ -152,6 +190,7 @@ def insert_embed_line_to_module(module: Module, run_config: Dict) -> None:
     """
     lines = inspect.getsource(module).splitlines()
     line_number = run_config.embed_line
+    lines = mark_key_sections(lines, line_number)
 
     # Add the relevant embed line to the code
     indent = get_indent(lines, line_number)
