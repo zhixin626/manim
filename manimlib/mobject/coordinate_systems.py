@@ -802,10 +802,10 @@ class NumberPlane(Axes):
         faded_line_ratio: int = 4,
         make_smooth_after_applying_functions: bool = True,
         # 坐标轴所在的位置也画网格线。默认不画（被坐标轴盖着），要把坐标轴藏起来、只用网格线时打开
-        axis_lines: bool = False,
+        include_lines_on_axes: bool = False,
         **kwargs
     ):
-        self.axis_lines = axis_lines
+        self.include_lines_on_axes = include_lines_on_axes
         super().__init__(x_range, y_range, **kwargs)
         self.background_line_style = {
             **self.default_background_line_style,
@@ -861,7 +861,7 @@ class NumberPlane(Axes):
         lines2 = VGroup()
         inputs = np.arange(axis2.x_min, axis2.x_max + 0.5 * step, step)  # + step 会因为浮点误差多出一条超出范围的线
         for i, x in enumerate(inputs):
-            if not self.axis_lines and abs(x) < 1e-8:
+            if not self.include_lines_on_axes and abs(x) < 1e-8:
                 continue
             new_line = line.copy()
             new_line.shift(axis2.n2p(x) - axis2.n2p(0))
