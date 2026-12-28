@@ -54,6 +54,14 @@ if TYPE_CHECKING:
     from manimlib.animation.animation import Animation
 
 
+# 鼠标在 Viewport 里时，按住这个键改为操作主镜头：Mac 是 command，其他系统没有这个键，用 ctrl
+MAIN_FRAME_KEYS = (
+    (PygletWindowKeys.LCOMMAND, PygletWindowKeys.RCOMMAND)
+    if platform.system() == "Darwin" else
+    (PygletWindowKeys.LCTRL, PygletWindowKeys.RCTRL)
+)
+
+
 class Scene(object):
     random_seed: int = 0
     pan_sensitivity: float = 0.5
@@ -1060,10 +1068,7 @@ class Scene(object):
     ) -> tuple[CameraFrame, Viewport | None]:
         if self.window is not None and any(
             self.window.is_key_pressed(key)
-            for key in (
-                PygletWindowKeys.LCOMMAND,
-                PygletWindowKeys.RCOMMAND,
-            )
+            for key in MAIN_FRAME_KEYS
         ):
             return self.frame, None
         viewport = self.get_viewport_at_point(point)
