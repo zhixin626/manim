@@ -55,6 +55,7 @@ class MobjectMemberState:
         self.z_index = mobject.z_index
         self.stroke_behind = getattr(mobject, "stroke_behind", None)
         self.updaters = list(mobject.updaters)
+        self.updating_suspended = mobject.updating_suspended
         self.render_owner = mobject.render_owner
 
     def restore_structure(self, mobject: Mobject) -> None:
@@ -76,6 +77,7 @@ class MobjectMemberState:
             mobject.stroke_behind = self.stroke_behind
             mobject.refresh_shader_wrapper_id()
         mobject.updaters = list(self.updaters)
+        mobject.updating_suspended = self.updating_suspended
         mobject.refresh_has_updater_status()
         mobject.render_owner = self.render_owner
         mobject.note_changed_data()

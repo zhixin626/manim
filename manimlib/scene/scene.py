@@ -1229,21 +1229,38 @@ class Scene(object):
 
 
 def _extra_attributes_match(mobject: Mobject, mobject_copy: Mobject) -> bool:
-    """looks_identical 只比较点数据；快照沿用旧副本前，还要确认 z_index、stroke_behind、font_size 也没变。"""
+    """
+    looks_identical 只比较有点的物体的点数据；快照沿用旧副本前，还要确认 updater、是否暂停、z_index、
+    stroke_behind、font_size 也没变。没有点的物体（ValueTracker 的数值就在 uniforms 里）比较 uniforms
+    """
     return all(
-        sm.z_index == sm_copy.z_index
+        sm.updaters == sm_copy.updaters
+        and sm.updating_suspended == sm_copy.updating_suspended
+        and (sm.has_points() or _uniforms_match(sm, sm_copy))
+        and sm.z_index == sm_copy.z_index
         and getattr(sm, "stroke_behind", None) == getattr(sm_copy, "stroke_behind", None)
         and getattr(sm, "font_size", None) == getattr(sm_copy, "font_size", None)
         for sm, sm_copy in zip(mobject.get_family(), mobject_copy.get_family())
     )
 
 
+def _uniforms_match(mobject: Mobject, mobject_copy: Mobject) -> bool:
+    return mobject.uniforms.keys() == mobject_copy.uniforms.keys() and all(
+        np.array_equal(value, mobject_copy.uniforms[key])
+        for key, value in mobject.uniforms.items()
+    )
+
+
 def _restore_extra_attributes(mobject: Mobject, mobject_copy: Mobject) -> None:
     """
-    become 只拷贝数据；回溯时把 z_index、stroke_behind、font_size 也恢复成快照里的值。
+    become 只拷贝数据和最外层的 updater；回溯时把每个成员的 updater、suspend_updating 的状态、
+    z_index、stroke_behind、font_size 也恢复成快照里的值。
     font_size：DecimalNumber 按它画 set_value 后的新数字，不恢复的话，回溯前被缩小过的数字下一次更新会变小
     """
     for sm, sm_copy in zip(mobject.get_family(), mobject_copy.get_family()):
+        sm.updaters = list(sm_copy.updaters)
+        sm.refresh_has_updater_status()
+        sm.updating_suspended = sm_copy.updating_suspended
         sm.z_index = sm_copy.z_index
         if hasattr(sm_copy, "font_size"):
             sm.font_size = sm_copy.font_size
